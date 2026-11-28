@@ -14,20 +14,19 @@ Desktop medical practice management application for macOS built with **Tauri v2*
 
 ## Prerequisites
 
-- [mise](https://mise.jdx.dev/) (`mise install` installs `cargo-nextest`)
+- [mise](https://mise.jdx.dev/) (`mise install` installs `node`, `pnpm`, and `cargo-nextest` as pinned in `mise.toml`)
 - [Rust](https://www.rust-lang.org/) stable toolchain (`rustfmt`, `clippy`, `rust-src` via `rust-toolchain.toml`)
-- [Node.js](https://nodejs.org/) LTS + [pnpm](https://pnpm.io/) (`v12+`)
 - macOS Xcode Command Line Tools (for native Tauri/WebKit compilation)
 
 ## Quick Start
 
 ```bash
-# Install frontend dependencies and mise tools
-pnpm install
+# Install pinned mise tools and frontend dependencies
 mise install
+pnpm install --frozen-lockfile
 
 # Run the desktop app in development mode
-pnpm tauri dev
+mise run dev
 ```
 
 ## Common `mise` Tasks
@@ -36,6 +35,8 @@ pnpm tauri dev
 | --- | --- |
 | `mise run dev` | Run the desktop app in development mode (`pnpm tauri dev`) |
 | `mise run verify` | Run `format:check`, `lint`, `check`, and `test` |
+| `mise run verify:frontend` | Run frontend `format:check`, `lint`, `check`, and production Vite build |
+| `mise run verify:rust` | Run Rust `format:check`, `lint`, `check`, and `cargo nextest` suite |
 | `mise run format` | Format frontend (`oxfmt`) and Rust (`cargo fmt`) |
 | `mise run format:check` | Verify formatting for frontend and Rust |
 | `mise run lint` | Run `oxlint --deny-warnings` and `cargo clippy --workspace --all-targets -- -D warnings` |
@@ -51,10 +52,13 @@ pnpm tauri dev
 
 ```text
 medical-office/
+├── .editorconfig               # Shared UTF-8, LF, and indentation rules
+├── .npmrc                      # pnpm supply-chain policy (ignore-scripts=true)
+├── .github/                    # CI, macOS build, release, sync-labels, Dependabot & PR template
 ├── Cargo.toml                  # Rust workspace root (members = ["src-tauri"], profiles, clippy lints)
 ├── Cargo.lock                  # Workspace lockfile
-├── mise.toml                   # Unified task runner & tool configuration
-├── package.json                # Frontend dependencies, Oxc lint/format & Vite scripts
+├── mise.toml                   # Unified task runner & tool pinning (node, pnpm, cargo-nextest)
+├── package.json                # Frontend dependencies, packageManager, Oxc lint/format & Vite scripts
 ├── index.html                  # Vite SPA entry point
 ├── src/                        # Svelte 5 + TypeScript frontend
 │   ├── App.svelte              # Hash-based router shell
