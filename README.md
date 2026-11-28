@@ -1,33 +1,88 @@
-# medical-office
+# Medical Office
 
-## Dev
+Desktop medical practice management application for macOS built with **Tauri v2**, **Rust (`sqlx` + SQLite)**, **Svelte 5**, **Tailwind CSS v4**, and **DaisyUI v5**.
 
-`brew install rbenv ruby-build`
-`echo 'eval "$(rbenv init -)"' >> ~/.zshrc`
-`zsh`
-`rbenv install 2.6.10`
-`rbenv global 2.6.10`
+## Features
 
-`gem install bundler -v '~> 1.17'`  
-`bundle config set --local bundler 1.17.3`  
-`bundle _1.17.3_ install`
+- **Database Setup & Portability**: Create a fresh SQLite database (with 251 seeded countries), import an existing Rails `database.sqlite3` file, export a clean SQLite backup (`VACUUM INTO`), and switch between practitioner user accounts.
+- **Office & Reference Data**: Configure practice details, practitioners (doctors, physiotherapists, osteopaths, legal guardians), treatment types with default prices, and bank accounts.
+- **Patients & CSV Import**: Full CRUD, autocomplete finder, treatment/scan history, and Google Contacts UTF-16LE/UTF-8 CSV import with deduplication.
+- **Medical Treatments & Payments**: Track treatments (`unpaid` / `paid`), record cash/check/card/transfer payments with automatic status recalculation, and generate printable payment listings (`@media print`).
+- **Bank Deposits**: Atomic check and cash deposit creation linking `payment_bank_checks` and `payments` inside SQLite transactions.
+- **Document Scans**: Attach images (`jpg`, `jpeg`, `gif`, `png`) and PDFs to patients with automatic 100×100 aspect-fit thumbnails and macOS Quick Look / Preview integration.
+- **Bilingual UI**: English and French interface (`src/lib/i18n.ts`).
 
-`DEV_KEY=$(bundle exec rake secret) && TEST_KEY=$(bundle exec rake secret)`
+## Prerequisites
+
+- [mise](https://mise.jdx.dev/) (`mise install` installs `cargo-nextest`)
+- [Rust](https://www.rust-lang.org/) stable toolchain (`rustfmt`, `clippy`, `rust-src` via `rust-toolchain.toml`)
+- [Node.js](https://nodejs.org/) LTS + [pnpm](https://pnpm.io/) (`v12+`)
+- macOS Xcode Command Line Tools (for native Tauri/WebKit compilation)
+
+## Quick Start
 
 ```bash
-cat > config/secrets.yml << EOF
-development:
-  secret_key_base: $DEV_KEY
+# Install frontend dependencies and mise tools
+pnpm install
+mise install
 
-test:
-  secret_key_base: $TEST_KEY
-
-production:
-  secret_key_base: <%= ENV["SECRET_KEY_BASE"] %>
-EOF
+# Run the desktop app in development mode
+pnpm tauri dev
 ```
 
-`bundle exec rake assets:precompile RAILS_ENV=development`
-`bundle exec rails server`
+## Common `mise` Tasks
 
-Go to <http://localhost:3000>
+| Task | Description |
+| --- | --- |
+| `mise run dev` | Run the desktop app in development mode (`pnpm tauri dev`) |
+| `mise run verify` | Run `format:check`, `lint`, `check`, and `test` |
+| `mise run format` | Format frontend (`oxfmt`) and Rust (`cargo fmt`) |
+| `mise run format:check` | Verify formatting for frontend and Rust |
+| `mise run lint` | Run `oxlint --deny-warnings` and `cargo clippy --workspace --all-targets -- -D warnings` |
+| `mise run check` | Run `svelte-check` and `cargo check --workspace` |
+| `mise run test` | Run Rust unit and integration tests via `cargo nextest` |
+| `mise run test_coverage` | Generate LCOV coverage report (`lcov.info`) |
+| `mise run build` | Build release `.app` and `.dmg` bundles (`pnpm tauri build`) |
+| `mise run install` | Build and install `Medical Office.app` to `/Applications` (removes quarantine) |
+| `mise run update` | Download and install the latest GitHub release to `/Applications` |
+| `mise run reset_db` | Delete local SQLite database and `settings.json` from `~/Library/Application Support/fr.jousse.medical-office` |
+
+## Directory Structure
+
+```text
+medical-office/
+├── Cargo.toml                  # Rust workspace root (members = ["src-tauri"], profiles, clippy lints)
+├── Cargo.lock                  # Workspace lockfile
+├── mise.toml                   # Unified task runner & tool configuration
+├── package.json                # Frontend dependencies, Oxc lint/format & Vite scripts
+├── index.html                  # Vite SPA entry point
+├── src/                        # Svelte 5 + TypeScript frontend
+│   ├── App.svelte              # Hash-based router shell
+│   ├── app.css                 # Tailwind v4, DaisyUI v5, and print styles
+│   └── lib/
+│       ├── api.ts              # Typed Tauri IPC & dialog wrappers
+│       ├── state.svelte.ts     # Svelte 5 runes global app state & route parser
+│       ├── i18n.ts             # EN/FR translations
+│       ├── components/         # Reusable UI components
+│       └── views/              # Feature views
+├── src-tauri/                  # Tauri v2 Rust backend
+│   ├── Cargo.toml
+│   ├── tauri.conf.json
+│   ├── capabilities/           # Tauri v2 permissions
+│   ├── src/
+│   │   ├── lib.rs              # Tauri builder & command registration
+│   │   ├── db.rs               # AppState, SQLite lifecycle, settings persistence
+│   │   ├── models.rs           # Domain structs & Rails SQLite codecs
+│   │   ├── error.rs            # Structured validation & domain errors
+│   │   ├── seed.rs             # SQLite schema & 251 seeded countries
+│   │   └── commands/           # Domain IPC command modules
+│   └── tests/
+│       └── e2e_verification.rs # Full SQLite & workflow integration test
+└── docs/
+    ├── architecture.md         # Frontend/backend architecture overview
+    └── database.md             # SQLite schema, legacy Rails codecs & storage paths
+```
+
+## License
+
+Licensed under the [GNU General Public License v2.0](LICENSE).

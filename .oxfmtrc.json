@@ -1,0 +1,23 @@
+{
+  "useTabs": false,
+  "tabWidth": 2,
+  "singleQuote": true,
+  "trailingComma": "all",
+  "printWidth": 100,
+  "sortPackageJson": false,
+  "sortTailwindcss": {},
+  "svelte": {},
+  "ignorePatterns": [
+    ".DS_Store",
+    "node_modules",
+    "/dist",
+    "/src-tauri",
+    "/target",
+    ".env",
+    ".env.*",
+    "!.env.example",
+    "pnpm-lock.yaml",
+    "package-lock.json",
+    "yarn.lock"
+  ]
+}

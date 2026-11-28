@@ -1,0 +1,28 @@
+[workspace]
+members = ["src-tauri"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+description = "Medical Office macOS desktop application"
+authors = ["Jérémy Jousse"]
+license = "GPL-2.0-only"
+repository = "https://github.com/jeremyjousse/medical-office"
+edition = "2021"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.dev]
+opt-level = 0
+debug = true
+
+# Optimize external crates in dev builds for faster runtime and SQLite/test performance
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -1,0 +1,168 @@
+# Project-local RTK filters for Medical Office workflows.
+# Commit this file with your repository.
+# Verify filters with: rtk verify
+
+schema_version = 1
+
+[filters.tauri]
+description = "Compact Tauri build and dev output — strip compile and bundling noise, keep diagnostics"
+match_command = "^(cargo\\s+tauri|pnpm\\s+(run\\s+)?tauri|tauri)\\b"
+strip_ansi = true
+strip_lines_matching = [
+  "^\\s*$",
+  "^\\s*Compiling\\s",
+  "^\\s*Checking\\s",
+  "^\\s*Downloaded\\s",
+  "^\\s*Downloading\\s",
+  "^\\s*Fetch\\s",
+  "^\\s*Fresh\\s",
+  "^\\s*Updating\\s+crates\\.io",
+  "^\\s*>\\s*vite\\s+build",
+  "^\\s*vite\\s+v[\\d.]+\\s+building",
+  "^\\s*transforming\\s*\\([\\d/]+\\)",
+]
+max_lines = 40
+truncate_lines_at = 140
+
+[[tests.tauri]]
+name = "strips compilation and vite noise"
+input = """
+   Compiling tauri v2.0.0
+   Compiling medical-office v0.1.0
+   Fresh serde v1.0.195
+> vite build
+vite v6.4.6 building for production...
+transforming (12/50)
+Running Medical Office app
+"""
+expected = "Running Medical Office app"
+
+[[tests.tauri]]
+name = "preserves tauri build error"
+input = """
+   Compiling medical-office v0.1.0
+error[E0425]: cannot find value `foo` in this scope
+ --> src-tauri/src/lib.rs:12:5
+"""
+expected = """error[E0425]: cannot find value `foo` in this scope
+ --> src-tauri/src/lib.rs:12:5"""
+
+[filters.svelte-check]
+description = "Compact svelte-check diagnostics output"
+match_command = "^(pnpm\\s+(run\\s+)?check|svelte-check)\\b"
+strip_ansi = true
+match_output = [
+  { pattern = "svelte-check found 0 errors and 0 warnings", message = "svelte-check: ok (0 errors, 0 warnings)" },
+]
+strip_lines_matching = [
+  "^\\s*$",
+  "^Loading svelte-check in workspace:",
+  "^Getting Svelte diagnostics...",
+  "^\\$ svelte-check",
+]
+max_lines = 40
+
+[[tests.svelte-check]]
+name = "condenses clean check output"
+input = """
+$ svelte-check --tsconfig ./tsconfig.json
+Loading svelte-check in workspace: /Users/grm/Development/Personal/medical-office
+Getting Svelte diagnostics...
+
+svelte-check found 0 errors and 0 warnings
+"""
+expected = "svelte-check: ok (0 errors, 0 warnings)"
+
+[[tests.svelte-check]]
+name = "preserves diagnostics error"
+input = """
+$ svelte-check --tsconfig ./tsconfig.json
+Loading svelte-check in workspace: /Users/grm/Development/Personal/medical-office
+Getting Svelte diagnostics...
+
+/src/App.svelte:10:5
+Error: Type 'number' is not assignable to type 'string'.
+"""
+expected = """/src/App.svelte:10:5
+Error: Type 'number' is not assignable to type 'string'."""
+
+[filters.pnpm-lint]
+description = "Compact pnpm lint/format output — oxfmt and oxlint"
+match_command = "^(pnpm\\s+(run\\s+)?(lint|format(:check)?)|oxlint|oxfmt)\\b"
+strip_ansi = true
+match_output = [
+  { pattern = "All matched files use the correct format.", message = "oxfmt: ok" },
+]
+strip_lines_matching = [
+  "^\\s*$",
+  "^\\$ oxfmt",
+  "^\\$ oxlint",
+  "^Checking formatting\\.\\.\\.",
+  "^Finished in ",
+  "^✓ Lockfile passes",
+  "^Done in ",
+]
+on_empty = "lint: ok"
+max_lines = 40
+
+[[tests.pnpm-lint]]
+name = "condenses clean format check output"
+input = """
+$ oxfmt --check "src/**/*.{svelte,ts,css}"
+Checking formatting...
+
+All matched files use the correct format.
+Finished in 689ms on 32 files using 10 threads.
+"""
+expected = "oxfmt: ok"
+
+[[tests.pnpm-lint]]
+name = "condenses clean oxlint output"
+input = """
+$ oxlint --deny-warnings
+"""
+expected = "lint: ok"
+
+[[tests.pnpm-lint]]
+name = "preserves oxlint violations"
+input = """
+$ oxlint --deny-warnings
+src/App.svelte:4:10: error eslint(no-unused-vars): Variable 'foo' is declared but never used.
+"""
+expected = "src/App.svelte:4:10: error eslint(no-unused-vars): Variable 'foo' is declared but never used."
+
+[filters.cargo-check]
+description = "Compact cargo check and clippy output — strip compile/check steps, keep diagnostics"
+match_command = "^cargo\\s+(check|clippy)\\b"
+strip_ansi = true
+strip_lines_matching = [
+  "^\\s*$",
+  "^\\s*Checking\\s",
+  "^\\s*Compiling\\s",
+  "^\\s*Downloaded\\s",
+  "^\\s*Downloading\\s",
+  "^\\s*Fetch\\s",
+  "^\\s*Fresh\\s",
+  "^\\s*Finished\\s+",
+]
+on_empty = "cargo: ok"
+max_lines = 50
+truncate_lines_at = 140
+
+[[tests.cargo-check]]
+name = "empty when all checking noise stripped"
+input = """
+   Checking medical-office v0.1.0
+   Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.57s
+"""
+expected = "cargo: ok"
+
+[[tests.cargo-check]]
+name = "preserves clippy warnings"
+input = """
+   Checking medical-office v0.1.0
+warning: unused variable: `data`
+ --> src-tauri/src/lib.rs:10:9
+"""
+expected = """warning: unused variable: `data`
+ --> src-tauri/src/lib.rs:10:9"""

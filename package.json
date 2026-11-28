@@ -1,0 +1,38 @@
+{
+  "name": "medical-office",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "lint": "oxlint --deny-warnings",
+    "format": "oxfmt --write \"src/**/*.{svelte,ts,css}\" index.html vite.config.ts svelte.config.js",
+    "format:check": "oxfmt --check \"src/**/*.{svelte,ts,css}\" index.html vite.config.ts svelte.config.js",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-dialog": "^2",
+    "lucide-svelte": "^0.511.0"
+  },
+  "devDependencies": {
+    "@semantic-release/changelog": "^7.0.0",
+    "@semantic-release/exec": "^7.1.0",
+    "@semantic-release/git": "^11.0.1",
+    "@sveltejs/vite-plugin-svelte": "^5",
+    "@tailwindcss/vite": "^4",
+    "@tauri-apps/cli": "^2",
+    "daisyui": "^5",
+    "oxfmt": "^0.80.0",
+    "oxlint": "^1.95.0",
+    "semantic-release": "^26.0.1",
+    "svelte": "^5",
+    "svelte-check": "^4",
+    "tailwindcss": "^4",
+    "typescript": "^5",
+    "vite": "^6"
+  }
+}

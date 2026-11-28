@@ -1,0 +1,83 @@
+# OpenCode Instructions — Medical Office
+
+## Project Overview
+
+**Medical Office** is a macOS desktop medical practice management application built with **Tauri v2**, **Rust (`sqlx` + SQLite)**, and a **Svelte 5 + TypeScript + Tailwind CSS v4 + DaisyUI v5** Vite SPA frontend.
+
+It replaces the legacy Ruby on Rails 4.2 application while preserving full SQLite database compatibility (`database.sqlite3` import/export, Rails boolean `'t'`/`'f'` and timestamp encoding, and legacy CarrierWave-compatible `document_scans` storage).
+
+---
+
+## Architecture & Boundaries
+
+See `docs/architecture.md` and `docs/database.md` for detailed diagrams and schema documentation.
+
+### Frontend (`src/`)
+
+- `src/App.svelte`: Top-level hash-router shell (`#/`, `#/setup`, `#/office/edit`, `#/patients`, `#/practitioners`, `#/medical_treatment_types`, `#/bank_accounts`, `#/medical_treatments`, `#/payments`, `#/bank_deposits`).
+- `src/lib/api.ts`: Single IPC boundary wrapping `@tauri-apps/api/core` (`invoke`, `convertFileSrc`) and `@tauri-apps/plugin-dialog` (`open`, `save`), plus TypeScript DTOs and `parseApiError`.
+- `src/lib/state.svelte.ts`: Svelte 5 runes singleton (`appState`) managing DB initialization state, hash routing, active user/office, filters, locale, and flash messages.
+- `src/lib/i18n.ts`: Bilingual EN/FR dictionary and error-code translator.
+- `src/lib/components/`: Reusable UI components (`Navbar`, `Flash`, `Modal`, `Pagination`, `SearchSelect`, `PatientAutocomplete`, `TreatmentForm`, `PaymentForm`).
+- `src/lib/views/`: Feature views (`SetupDb`, `Home`, `OfficeEdit`, `PatientsList`, `PatientShow`, `PatientForm`, `PatientImport`, `Practitioners`, `TreatmentTypes`, `Treatments`, `TreatmentShow`, `Payments`, `PaymentListing`, `BankAccounts`, `BankDeposits`).
+
+**Frontend Rules:**
+- Components and views MUST NOT import `@tauri-apps/api` or `@tauri-apps/plugin-dialog` directly; route all IPC and dialog calls through `src/lib/api.ts`.
+- Use Svelte 5 runes (`$state`, `$derived`, `$effect`, `$props`); keep `tsconfig.json` `"strict": true` clean with zero `any`.
+- Keep all UI text localized in both English and French in `src/lib/i18n.ts`.
+
+### Backend (`src-tauri/src/`)
+
+- `src-tauri/src/lib.rs`: Tauri composition root (`tauri::Builder`, dialog plugin, `AppState` setup, command handler registration).
+- `src-tauri/src/db.rs`: `AppState` (`SqlitePool` + `active_user_id` behind `RwLock`), SQLite schema validation, empty DB creation/seeding, import/export (`VACUUM INTO`), and `settings.json` persistence in `app_data_dir`.
+- `src-tauri/src/models.rs`: Domain structs, filter/input DTOs, `RailsBool` / `RailsDecimal` SQLx codecs, integer-cents helpers, CSV/titlecase/date helpers.
+- `src-tauri/src/error.rs`: `AppError` (`Validation`, `Blocked`, `NotFound`, `Message`), `ValidationBuilder`, email/URL validators, and `escape_like_pattern`.
+- `src-tauri/src/seed.rs`: `SCHEMA_SQL` and the 251 `COUNTRIES_SEED` rows.
+- `src-tauri/src/commands/*.rs`: Domain command modules (`db_setup`, `office`, `practitioners`, `treatment_types`, `bank_accounts`, `patients`, `treatments`, `payments`, `bank_deposits`, `document_scans`).
+- `src-tauri/tests/e2e_verification.rs`: End-to-end SQLite import, CRUD, transaction, and schema compatibility test suite.
+
+**Backend Rules:**
+- Always scope user-owned queries by `user_id` via `state.require_active_context().await`.
+- Use bound SQLx parameters (`?`) and `escape_like_pattern` for `LIKE` queries; never interpolate user strings into SQL.
+- Wrap multi-step mutations (payments + treatment status recalculation, bank deposits + check status updates, CSV batch import, atomic file upload + DB insert) in SQLite transactions.
+- Never use `.unwrap()` / `.expect()` in production command handlers; propagate structured `AppError` or `String` errors cleanly.
+
+---
+
+## Quality Commands
+
+Run all checks through `rtk` for compact output:
+
+```bash
+# Unified verification (format:check + lint + check + test)
+rtk mise run verify
+
+# Individual mise tasks
+rtk mise run format:check    # oxfmt --check + cargo fmt --check
+rtk mise run format          # oxfmt --write + cargo fmt
+rtk mise run lint            # oxlint --deny-warnings + cargo clippy --workspace --all-targets -- -D warnings
+rtk mise run check           # svelte-check + cargo check --workspace
+rtk mise run test            # cargo nextest run --workspace
+rtk mise run test_coverage   # cargo llvm-cov nextest --workspace --lcov --output-path lcov.info
+
+# App run & macOS bundle
+rtk mise run dev             # pnpm tauri dev
+rtk mise run build           # pnpm tauri build
+rtk mise run install         # Build and copy Medical Office.app to /Applications
+rtk mise run reset_db        # Remove local SQLite DB & settings.json
+```
+
+---
+
+## RTK & SDLC Workflow Rules
+
+- Route supported CLI commands (`git`, `cargo`, `pnpm`, `mise`, `rg`, `gh`) through `rtk`. Project-local filters live in `.rtk/filters.toml` (validate with `rtk verify`). See `@RTK.md`.
+- Follow the 5-stage SDLC framework (`sdlc-framework.instructions.md`) and minimalist engineering standards (`minimalist-engineering.instructions.md`):
+  1. **Refinement**: Issue must have `Status: To do :computer:`, English title/body, and `## context`, `## Tasks & scope`, `## Out of Scope`.
+  2. **Branch Isolation**: Never work directly on `main`; await user confirmation before creating `feat|fix|chore|refactor/<id>-<desc>`.
+  3. **Implementation**: Stay strictly within `## Tasks & scope`; honor `## Out of Scope`.
+  4. **Verification Gate**: Run `rtk mise run verify`; never commit without explicit user approval.
+  5. **PR & Merge Gate**: Never run `gh pr merge`.
+- **Living Documentation Sync**: Update `AGENTS.md`, `README.md`, and `docs/*.md` whenever changes alter architecture, directory layout, `mise` tasks, database schema, or public IPC contracts (pure internal bugfixes/refactors/tests with unchanged contracts are exempt).
+
+@RTK.md

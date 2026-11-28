@@ -1,0 +1,109 @@
+[tools]
+"cargo:cargo-nextest" = "latest"
+
+[tasks.dev]
+description = "Run dev Tauri app"
+run = "pnpm tauri dev"
+
+[tasks.format]
+description = "Format frontend and Rust code"
+run = ["pnpm format", "cargo fmt"]
+
+[tasks."format:check"]
+description = "Check frontend and Rust formatting"
+run = ["pnpm format:check", "cargo fmt --check"]
+
+[tasks.lint]
+description = "Run frontend (oxlint) and Rust (clippy) linters"
+run = ["pnpm lint", "cargo clippy --workspace --all-targets -- -D warnings"]
+
+[tasks.check]
+description = "Run svelte-check and cargo check"
+alias = "typecheck"
+run = ["pnpm check", "cargo check --workspace"]
+
+[tasks.test]
+description = "Run the Rust test suite with cargo-nextest"
+run = "cargo nextest run --workspace"
+
+[tasks.test_coverage]
+description = "Run Rust tests with LCOV code coverage"
+run = "cargo llvm-cov nextest --workspace --lcov --output-path lcov.info"
+
+[tasks.verify]
+description = "Run all formatting, lint, typecheck, and test checks"
+run = [
+  "mise run format:check",
+  "mise run lint",
+  "mise run check",
+  "mise run test",
+]
+
+[tasks.build]
+description = "Build the Tauri application in release mode"
+run = "pnpm tauri build"
+
+[tasks.install]
+description = "Install Medical Office.app to /Applications"
+depends = ["build"]
+depends_post = ["unquarantine"]
+run = 'rm -rf "/Applications/Medical Office.app" && cp -R "src-tauri/target/release/bundle/macos/Medical Office.app" /Applications'
+
+[tasks.unquarantine]
+description = "Remove macOS quarantine attribute from the installed app"
+run = 'xattr -dr com.apple.quarantine "/Applications/Medical Office.app"'
+
+[tasks.update]
+description = "Check and install latest release from GitHub if a newer version is available"
+usage = 'flag "-f --force" help="Force update even if version is current"'
+run = """
+set -euo pipefail
+
+echo "Checking for updates..."
+LATEST_TAG=$(gh release view --repo jeremyjousse/medical-office --json tagName --jq .tagName)
+LATEST_VERSION="${LATEST_TAG#v}"
+
+CURRENT_VERSION="none"
+if [ -d "/Applications/Medical Office.app" ]; then
+  CURRENT_VERSION=$(defaults read "/Applications/Medical Office.app/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null || echo "unknown")
+  CURRENT_VERSION="${CURRENT_VERSION#v}"
+fi
+
+IS_FORCED="${usage_force:-false}"
+
+if [ "$CURRENT_VERSION" = "$LATEST_VERSION" ] && [ "$IS_FORCED" != "true" ]; then
+  echo "Medical Office is already up to date (v${CURRENT_VERSION})."
+  echo "Tip: run 'mise run update --force' to force reinstallation."
+  exit 0
+fi
+
+if [ "$CURRENT_VERSION" = "none" ]; then
+  echo "Installing Medical Office v${LATEST_VERSION}..."
+elif [ "$CURRENT_VERSION" = "$LATEST_VERSION" ]; then
+  echo "Force reinstalling Medical Office v${LATEST_VERSION}..."
+else
+  echo "Updating Medical Office from v${CURRENT_VERSION} to v${LATEST_VERSION}..."
+fi
+
+TEMP_DIR=$(mktemp -d)
+trap 'rm -rf "$TEMP_DIR"' EXIT
+
+echo "Downloading release ${LATEST_TAG}..."
+gh release download --repo jeremyjousse/medical-office "${LATEST_TAG}" --pattern "*.app.tar.gz" --dir "$TEMP_DIR" --clobber
+
+echo "Extracting Medical Office.app..."
+tar -xzf "$TEMP_DIR"/*.app.tar.gz -C "$TEMP_DIR"
+
+echo "Installing to /Applications..."
+rm -rf "/Applications/Medical Office.app"
+cp -R "$TEMP_DIR/Medical Office.app" /Applications/
+
+echo "Removing macOS quarantine attribute..."
+mise run unquarantine
+
+echo "Medical Office successfully updated to v${LATEST_VERSION}!"
+"""
+
+[tasks.reset_db]
+description = "Reset the local Medical Office SQLite database and settings"
+run = 'rm -f "${HOME}/Library/Application Support/fr.jousse.medical-office/database.sqlite3"* "${HOME}/Library/Application Support/fr.jousse.medical-office/settings.json"'

@@ -1,26 +1,42 @@
-*.rbc
-*.sassc
-.sass-cache
-capybara-*.html
-.rspec
-.rvmrc
-/.bundle
-/vendor/bundle
-/log/*
-/tmp/*
-/db/*.sqlite3
-/db/*.sqlite3-*
-/public/system/*
-/public/assets
-/coverage/
-/spec/tmp/*
-**.orig
-rerun.txt
-pickle-email-*.html
-.project
-config/initializers/secret_token.rb
-/public/uploads
-public/uploads
-/vendor/cache
-config/secrets.yml
+# OS & Editor
 .DS_Store
+.idea/
+*.sw?
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lcov.info
+
+# Frontend / Node / Vite
+node_modules/
+dist/
+dist-ssr/
+.vite/
+*.local
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+
+# Rust / Tauri
+target/
+target-analyzer/
+src-tauri/target/
+src-tauri/gen/
+
+# Coverage
+/coverage/
+
+# Local SQLite databases
+*.sqlite3
+*.sqlite3-*
+*.sqlite
+*.sqlite-*
