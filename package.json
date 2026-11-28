@@ -16,7 +16,7 @@
   "dependencies": {
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2",
-    "lucide-svelte": "^0.511.0"
+    "lucide-svelte": "^1.0.1"
   },
   "devDependencies": {
     "@semantic-release/changelog": "^7.0.0",
