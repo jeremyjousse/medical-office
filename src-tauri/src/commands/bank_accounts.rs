@@ -105,7 +105,7 @@ pub async fn list_bank_accounts_inner(
     })
 }
 
-fn apply_bank_account_filter<'a>(qb: &mut QueryBuilder<'a, Sqlite>, filter: &'a BankAccountFilter) {
+fn apply_bank_account_filter(qb: &mut QueryBuilder<Sqlite>, filter: &BankAccountFilter) {
     if let Some(ref bank_name) = filter.bank_name {
         if !bank_name.trim().is_empty() {
             qb.push(" AND LOWER(COALESCE(bank_name, '')) LIKE ");

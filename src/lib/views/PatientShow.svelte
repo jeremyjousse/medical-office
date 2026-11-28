@@ -11,7 +11,7 @@
     ExternalLink,
     FileText,
     AlertTriangle,
-  } from 'lucide-svelte';
+  } from '@lucide/svelte';
   import {
     createDocumentScan,
     getDocumentScan,

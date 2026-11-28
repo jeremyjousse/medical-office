@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { ArrowLeft, Save } from 'lucide-svelte';
+  import { ArrowLeft, Save } from '@lucide/svelte';
   import {
     createPatient,
     getPatient,

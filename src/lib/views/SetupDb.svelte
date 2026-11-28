@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Database, FolderOpen, PlusCircle } from 'lucide-svelte';
+  import { Database, FolderOpen, PlusCircle } from '@lucide/svelte';
   import { createEmptyDb, importSqliteDb, parseApiError, pickSqliteFile } from '../api';
   import { appState } from '../state.svelte';
 

@@ -281,7 +281,7 @@ pub async fn list_patients_inner(
     })
 }
 
-fn apply_patient_filters<'a>(qb: &mut QueryBuilder<'a, Sqlite>, filter: &'a PatientFilter) {
+fn apply_patient_filters(qb: &mut QueryBuilder<Sqlite>, filter: &PatientFilter) {
     if let Some(ref first_name) = filter.first_name {
         if !first_name.trim().is_empty() {
             qb.push(" AND LOWER(COALESCE(p.first_name, '')) LIKE ");

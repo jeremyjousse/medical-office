@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronDown, X } from 'lucide-svelte';
+  import { ChevronDown, X } from '@lucide/svelte';
   import { appState } from '../state.svelte';
 
   export interface SelectOption {

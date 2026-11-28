@@ -10,7 +10,7 @@
     RotateCcw,
     ChevronDown,
     Stethoscope,
-  } from 'lucide-svelte';
+  } from '@lucide/svelte';
   import {
     deletePatient,
     listPatients,

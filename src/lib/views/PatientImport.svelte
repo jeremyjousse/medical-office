@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowLeft, FileSpreadsheet, Upload } from 'lucide-svelte';
+  import { ArrowLeft, FileSpreadsheet, Upload } from '@lucide/svelte';
   import { importPatientsCsv, parseApiError, pickCsvFile, type ImportPatientsResult } from '../api';
   import { appState } from '../state.svelte';
 

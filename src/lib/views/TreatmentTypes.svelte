@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { Plus, Eye, Pencil, Trash2, ArrowLeft, Save, Search, RotateCcw } from 'lucide-svelte';
+  import { Plus, Eye, Pencil, Trash2, ArrowLeft, Save, Search, RotateCcw } from '@lucide/svelte';
   import {
     createTreatmentType,
     deleteTreatmentType,

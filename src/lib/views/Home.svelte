@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Building2, AlertCircle, CheckCircle2 } from 'lucide-svelte';
+  import { Building2, AlertCircle, CheckCircle2 } from '@lucide/svelte';
   import { getHomeSummary, parseApiError, type HomeSummary } from '../api';
   import { appState } from '../state.svelte';
 

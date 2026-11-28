@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { ArrowLeft, Printer, Search, RotateCcw } from 'lucide-svelte';
+  import { ArrowLeft, Printer, Search, RotateCcw } from '@lucide/svelte';
   import {
     listPaymentListing,
     parseApiError,

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronDown, X } from 'lucide-svelte';
+  import { ChevronDown, X } from '@lucide/svelte';
   import { finderPatients, getPatient, type PatientChoice } from '../api';
   import { appState } from '../state.svelte';
 
