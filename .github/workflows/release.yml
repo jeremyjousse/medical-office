@@ -1,0 +1,138 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Semantic Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      released: ${{ steps.semantic.outputs.released }}
+      release_id: ${{ steps.release_id.outputs.result }}
+      release_tag: ${{ steps.semantic.outputs.release_tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Rust setup
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Install mold linker
+        run: |
+          if ! command -v mold &> /dev/null; then
+            sudo apt-get update && sudo apt-get install -y mold clang
+          fi
+      - name: Cache tomato-toml
+        id: cache-tomato
+        uses: actions/cache@v6
+        with:
+          path: ~/.cargo/bin/tomato
+          key: ${{ runner.os }}-tomato-toml-1.0.0
+      - name: Install tomato-toml
+        if: steps.cache-tomato.outputs.cache-hit != 'true'
+        run: cargo install tomato-toml --version 1.0.0
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 12
+          run_install: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm i --frozen-lockfile
+      - name: Create Release
+        id: semantic
+        run: pnpm exec semantic-release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Get release id
+        id: release_id
+        if: steps.semantic.outputs.released == 'true'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const tag = "${{ steps.semantic.outputs.release_tag }}";
+            const { data } = await github.rest.repos.getReleaseByTag({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag: tag
+            });
+            return data.id;
+
+  build:
+    name: Build & Upload macOS Assets
+    needs:
+      - release
+    if: needs.release.outputs.released == 'true'
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            rust-targets: aarch64-apple-darwin
+            tauri-target: aarch64-apple-darwin
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release.outputs.release_tag }}
+          fetch-depth: 0
+      - name: Rust setup
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+          targets: ${{ matrix.rust-targets }}
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 12
+          run_install: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm i --frozen-lockfile
+      - name: Build and publish release assets
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CARGO_BUILD_TARGET: ${{ matrix.tauri-target }}
+        with:
+          releaseId: ${{ needs.release.outputs.release_id }}
+          tagName: ${{ needs.release.outputs.release_tag }}
+          args: --target ${{ matrix.tauri-target }}
+          releaseDraft: false
+          prerelease: false
+          tauriScript: pnpm tauri

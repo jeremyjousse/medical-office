@@ -1,6 +1,31 @@
 {
-    "conventionalCommits.scopes": [
-        "dependencies",
-        "config"
-    ]
+  "conventionalCommits.scopes": [
+    "bank-accounts",
+    "bank-deposits",
+    "build",
+    "ci",
+    "config",
+    "db",
+    "dependencies",
+    "document-scans",
+    "office",
+    "patients",
+    "payments",
+    "practitioners",
+    "treatments",
+    "treatment-types"
+  ],
+  "rust-analyzer.check.command": "clippy",
+  "rust-analyzer.checkOnSave": true,
+  "rust-analyzer.cargo.targetDir": "./target-analyzer",
+  "js/ts.tsserver.experimental.enableProjectDiagnostics": true,
+  "[rust]": {
+    "editor.defaultFormatter": "rust-lang.rust-analyzer"
+  },
+  "[svelte]": {
+    "editor.defaultFormatter": "oxc.oxc-vscode"
+  },
+  "[typescript]": {
+    "editor.defaultFormatter": "oxc.oxc-vscode"
+  }
 }
