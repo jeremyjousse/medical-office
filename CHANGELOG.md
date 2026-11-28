@@ -1,0 +1,16 @@
+# [0.2.0](https://github.com/jeremyjousse/medical-office/compare/0.1.0...0.2.0) (2026-11-28)
+
+### Bug Fixes
+
+* **config:** :ambulance: update assets debug to false ([cd8e4ab](https://github.com/jeremyjousse/medical-office/commit/cd8e4abcfa3990a6b6ac4058878d436ac4c0cc84))
+* **dependencies:** :bookmark: fix sqlite version ([ba65375](https://github.com/jeremyjousse/medical-office/commit/ba65375a1c667c92880818fe08d1758ea5869198))
+* **dependencies:** :sparkles: update project to work on ruby 2.6.10 ([6701a07](https://github.com/jeremyjousse/medical-office/commit/6701a07162cbefe812b91fad1c5111c344b63453))
+
+### Features
+
+* add doc for secret yml ([805fa90](https://github.com/jeremyjousse/medical-office/commit/805fa90b1c8de1a9244722111e6d010a3b87d94a))
+* **document-scans:** implement scan uploads, thumbnails, preview modal, and macOS e2e verification ([ac1ea24](https://github.com/jeremyjousse/medical-office/commit/ac1ea24f638370adb67a3007ae06502d7ae4c32f))
+* **rewrite:** implement patients management, CSV import, and medical treatments ([217cdee](https://github.com/jeremyjousse/medical-office/commit/217cdee172615437bfc517f680ffcd59f70a6d01))
+* **rewrite:** implement payments, printable listing, and bank deposit transactions ([710ba28](https://github.com/jeremyjousse/medical-office/commit/710ba2834db01a89c2419ecd001699bacbe83f63))
+* **rewrite:** implement Svelte shell, DB setup flow, and reference data screens ([2669b30](https://github.com/jeremyjousse/medical-office/commit/2669b30e8dfd7213084c29c2923d72bee497bb56))
+* **rewrite:** initialize Tauri v2 macOS app and SQLite compatibility layer ([a146860](https://github.com/jeremyjousse/medical-office/commit/a146860dcea2b611af6fac23d4fbd9977036a24f))
