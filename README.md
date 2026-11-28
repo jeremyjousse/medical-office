@@ -45,8 +45,12 @@ mise run dev
 | `mise run test_coverage` | Generate LCOV coverage report (`lcov.info`) |
 | `mise run build` | Build release `.app` and `.dmg` bundles (`pnpm tauri build`) |
 | `mise run install` | Build and install `Medical Office.app` to `/Applications` (removes quarantine) |
-| `mise run update` | Download and install the latest GitHub release to `/Applications` |
+| `mise run update` | Download and install the latest Universal macOS (`arm64` + `x86_64`) GitHub release to `/Applications` |
 | `mise run reset_db` | Delete local SQLite database and `settings.json` from `~/Library/Application Support/fr.jousse.medical-office` |
+
+## Releases
+
+GitHub Releases distribute a single macOS Universal binary (`universal-apple-darwin`) supporting both Apple Silicon (`arm64`) and Intel (`x86_64`) Macs as `.dmg` and `.app.tar.gz` assets. Local `mise run build` builds for the host architecture; run `pnpm tauri build --target universal-apple-darwin` (with both `aarch64-apple-darwin` and `x86_64-apple-darwin` Rust targets installed) to build a Universal binary locally.
 
 ## Directory Structure
 

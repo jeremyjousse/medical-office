@@ -98,8 +98,8 @@ jobs:
       matrix:
         include:
           - platform: macos-latest
-            rust-targets: aarch64-apple-darwin
-            tauri-target: aarch64-apple-darwin
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+            tauri-target: universal-apple-darwin
     runs-on: ${{ matrix.platform }}
     timeout-minutes: 30
     steps:
@@ -137,7 +137,6 @@ jobs:
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CARGO_BUILD_TARGET: ${{ matrix.tauri-target }}
         with:
           releaseId: ${{ needs.release.outputs.release_id }}
           tagName: ${{ needs.release.outputs.release_tag }}
