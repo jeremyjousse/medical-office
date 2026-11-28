@@ -21,26 +21,23 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
+      - name: Setup mise tools
+        uses: jdx/mise-action@v5
+      - name: Get pnpm store directory
+        id: pnpm-cache
+        shell: bash
+        run: echo "store_path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Cache pnpm store
+        uses: actions/cache@v6
         with:
-          version: 12
-          run_install: false
-      - name: Set up Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: lts/*
-          cache: pnpm
+          path: ${{ steps.pnpm-cache.outputs.store_path }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
       - name: Install dependencies
         run: pnpm i --frozen-lockfile
-      - name: Check formatting (oxfmt)
-        run: pnpm format:check
-      - name: Lint (oxlint)
-        run: pnpm lint
-      - name: Typecheck (svelte-check)
-        run: pnpm check
-      - name: Build frontend
-        run: pnpm build
+      - name: Verify frontend
+        run: mise run verify:frontend
 
   backend:
     name: Rust & Tauri Checks
@@ -57,9 +54,7 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
-      - name: Check formatting (rustfmt)
-        run: cargo fmt --check
-      - name: Lint (clippy)
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Run tests
-        run: cargo test --workspace
+      - name: Setup mise tools
+        uses: jdx/mise-action@v5
+      - name: Verify Rust backend
+        run: mise run verify:rust

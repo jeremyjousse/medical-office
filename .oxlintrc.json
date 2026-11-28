@@ -12,7 +12,8 @@
         "varsIgnorePattern": "^_",
         "caughtErrorsIgnorePattern": "^_"
       }
-    ]
+    ],
+    "typescript/no-explicit-any": "error"
   },
   "ignorePatterns": [
     "**/dist/**",

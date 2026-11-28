@@ -1,26 +1,60 @@
 [tools]
-"cargo:cargo-nextest" = "latest"
+node = "lts"
+pnpm = "12.23.0"
+cargo-nextest = "latest"
 
 [tasks.dev]
 description = "Run dev Tauri app"
 run = "pnpm tauri dev"
 
+[tasks."format:frontend"]
+description = "Format frontend code with oxfmt"
+run = "pnpm format"
+
+[tasks."format:rust"]
+description = "Format Rust code with cargo fmt"
+run = "cargo fmt"
+
 [tasks.format]
 description = "Format frontend and Rust code"
-run = ["pnpm format", "cargo fmt"]
+run = ["mise run format:frontend", "mise run format:rust"]
+
+[tasks."format:check:frontend"]
+description = "Check frontend formatting with oxfmt"
+run = "pnpm format:check"
+
+[tasks."format:check:rust"]
+description = "Check Rust formatting with cargo fmt"
+run = "cargo fmt --check"
 
 [tasks."format:check"]
 description = "Check frontend and Rust formatting"
-run = ["pnpm format:check", "cargo fmt --check"]
+run = ["mise run format:check:frontend", "mise run format:check:rust"]
+
+[tasks."lint:frontend"]
+description = "Lint frontend code with oxlint"
+run = "pnpm lint"
+
+[tasks."lint:rust"]
+description = "Lint Rust code with clippy"
+run = "cargo clippy --workspace --all-targets -- -D warnings"
 
 [tasks.lint]
 description = "Run frontend (oxlint) and Rust (clippy) linters"
-run = ["pnpm lint", "cargo clippy --workspace --all-targets -- -D warnings"]
+run = ["mise run lint:frontend", "mise run lint:rust"]
+
+[tasks."check:frontend"]
+description = "Typecheck frontend code with svelte-check"
+run = "pnpm check"
+
+[tasks."check:rust"]
+description = "Typecheck Rust code with cargo check"
+run = "cargo check --workspace"
 
 [tasks.check]
 description = "Run svelte-check and cargo check"
 alias = "typecheck"
-run = ["pnpm check", "cargo check --workspace"]
+run = ["mise run check:frontend", "mise run check:rust"]
 
 [tasks.test]
 description = "Run the Rust test suite with cargo-nextest"
@@ -30,6 +64,24 @@ run = "cargo nextest run --workspace"
 description = "Run Rust tests with LCOV code coverage"
 run = "cargo llvm-cov nextest --workspace --lcov --output-path lcov.info"
 
+[tasks."verify:frontend"]
+description = "Run frontend format:check, lint, check, and build"
+run = [
+  "mise run format:check:frontend",
+  "mise run lint:frontend",
+  "mise run check:frontend",
+  "mise run build:frontend",
+]
+
+[tasks."verify:rust"]
+description = "Run Rust format:check, lint, check, and tests"
+run = [
+  "mise run format:check:rust",
+  "mise run lint:rust",
+  "mise run check:rust",
+  "mise run test",
+]
+
 [tasks.verify]
 description = "Run all formatting, lint, typecheck, and test checks"
 run = [
@@ -38,6 +90,10 @@ run = [
   "mise run check",
   "mise run test",
 ]
+
+[tasks."build:frontend"]
+description = "Build frontend production bundle"
+run = "pnpm build"
 
 [tasks.build]
 description = "Build the Tauri application in release mode"

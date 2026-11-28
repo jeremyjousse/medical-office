@@ -42,15 +42,22 @@ See `docs/architecture.md` and `docs/database.md` for detailed diagrams and sche
 - Wrap multi-step mutations (payments + treatment status recalculation, bank deposits + check status updates, CSV batch import, atomic file upload + DB insert) in SQLite transactions.
 - Never use `.unwrap()` / `.expect()` in production command handlers; propagate structured `AppError` or `String` errors cleanly.
 
+### Synchronization & Tooling Baseline
+
+- **Project Synchronization Gate**: `src-tauri/gen/` Tauri capability manifests and schemas are regenerated automatically by `tauri-build` during `cargo check` / `pnpm tauri build`.
+- **Editor & Supply-Chain Hygiene**: `.editorconfig` enforces UTF-8/LF/indentation; `.npmrc` sets `ignore-scripts=true` (with explicit `allowBuilds` in `pnpm-workspace.yaml`); `package.json` pins `packageManager`; `.oxlintrc.json` enforces `typescript/no-explicit-any`.
+
 ---
 
 ## Quality Commands
 
-Run all checks through `rtk` for compact output:
+Run all checks through `rtk` for compact output (`mise.toml` pins `node`, `pnpm`, and `cargo-nextest`):
 
 ```bash
 # Unified verification (format:check + lint + check + test)
 rtk mise run verify
+rtk mise run verify:frontend # format:check:frontend + lint:frontend + check:frontend + build:frontend (CI frontend job)
+rtk mise run verify:rust     # format:check:rust + lint:rust + check:rust + test (CI backend job)
 
 # Individual mise tasks
 rtk mise run format:check    # oxfmt --check + cargo fmt --check
