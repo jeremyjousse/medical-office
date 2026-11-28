@@ -9,7 +9,7 @@
     Download,
     Users,
     Globe,
-  } from 'lucide-svelte';
+  } from '@lucide/svelte';
   import {
     exportSqliteDb,
     importSqliteDb,

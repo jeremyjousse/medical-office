@@ -2,7 +2,7 @@ use chrono::{NaiveDate, NaiveDateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::encode::IsNull;
 use sqlx::error::BoxDynError;
-use sqlx::sqlite::{Sqlite, SqliteArgumentValue, SqliteTypeInfo, SqliteValueRef};
+use sqlx::sqlite::{Sqlite, SqliteArgumentsBuffer, SqliteTypeInfo, SqliteValueRef};
 use sqlx::{Decode, Encode, Type, TypeInfo, ValueRef};
 
 /// Boolean wrapper compatible with Rails 4.2 SQLite storage (`'t'`/`'f'`, `1`/`0`, `true`/`false`).
@@ -54,13 +54,9 @@ impl<'r> Decode<'r, Sqlite> for RailsBool {
 }
 
 impl<'q> Encode<'q, Sqlite> for RailsBool {
-    fn encode_by_ref(&self, buf: &mut Vec<SqliteArgumentValue<'q>>) -> Result<IsNull, BoxDynError> {
-        buf.push(SqliteArgumentValue::Text(if self.0 {
-            "t".into()
-        } else {
-            "f".into()
-        }));
-        Ok(IsNull::No)
+    fn encode_by_ref(&self, buf: &mut SqliteArgumentsBuffer) -> Result<IsNull, BoxDynError> {
+        let val = if self.0 { "t" } else { "f" };
+        <&str as Encode<Sqlite>>::encode_by_ref(&val, buf)
     }
 }
 
@@ -126,9 +122,8 @@ impl<'r> Decode<'r, Sqlite> for RailsDecimal {
 }
 
 impl<'q> Encode<'q, Sqlite> for RailsDecimal {
-    fn encode_by_ref(&self, buf: &mut Vec<SqliteArgumentValue<'q>>) -> Result<IsNull, BoxDynError> {
-        buf.push(SqliteArgumentValue::Double(self.0));
-        Ok(IsNull::No)
+    fn encode_by_ref(&self, buf: &mut SqliteArgumentsBuffer) -> Result<IsNull, BoxDynError> {
+        <f64 as Encode<Sqlite>>::encode_by_ref(&self.0, buf)
     }
 }
 

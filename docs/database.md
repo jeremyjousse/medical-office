@@ -1,6 +1,6 @@
 # Database & Local Storage
 
-Medical Office uses **SQLite** via `sqlx` (`0.8`) and preserves full schema and value-encoding compatibility with the legacy Ruby on Rails 4.2 `database.sqlite3` format.
+Medical Office uses **SQLite** via `sqlx` (`0.9`) and preserves full schema and value-encoding compatibility with the legacy Ruby on Rails 4.2 `database.sqlite3` format.
 
 ## Storage Locations (macOS)
 

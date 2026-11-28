@@ -114,10 +114,7 @@ pub async fn list_treatment_types_inner(
     })
 }
 
-fn apply_treatment_type_filter<'a>(
-    qb: &mut QueryBuilder<'a, Sqlite>,
-    filter: &'a TreatmentTypeFilter,
-) {
+fn apply_treatment_type_filter(qb: &mut QueryBuilder<Sqlite>, filter: &TreatmentTypeFilter) {
     if let Some(ref name) = filter.name {
         if !name.trim().is_empty() {
             qb.push(" AND LOWER(COALESCE(name, '')) LIKE ");

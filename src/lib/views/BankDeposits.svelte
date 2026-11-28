@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { Plus, Eye, Trash2, ArrowLeft, Search, RotateCcw, Printer, Save } from 'lucide-svelte';
+  import { Plus, Eye, Trash2, ArrowLeft, Search, RotateCcw, Printer, Save } from '@lucide/svelte';
   import {
     createBankDeposit,
     deleteBankDeposit,

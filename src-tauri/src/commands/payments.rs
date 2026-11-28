@@ -305,7 +305,7 @@ pub async fn list_payments_inner(
     })
 }
 
-fn apply_payment_filters<'a>(qb: &mut QueryBuilder<'a, Sqlite>, filter: &'a PaymentFilter) {
+fn apply_payment_filters(qb: &mut QueryBuilder<Sqlite>, filter: &PaymentFilter) {
     if let Some(ref paid_at) = filter.paid_at {
         if let Some(norm) = normalize_rails_date(paid_at) {
             qb.push(" AND SUBSTR(COALESCE(pay.paid_at, ''), 1, 10) = ");

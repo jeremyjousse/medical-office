@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { X, CheckCircle2, AlertCircle, Info, AlertTriangle } from 'lucide-svelte';
+  import { X, CheckCircle2, AlertCircle, Info, AlertTriangle } from '@lucide/svelte';
   import { appState, type FlashType } from '../state.svelte';
 
   function alertClass(type: FlashType): string {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowLeft, Save } from 'lucide-svelte';
+  import { ArrowLeft, Save } from '@lucide/svelte';
   import { getOffice, listCountries, parseApiError, updateOffice, type Country } from '../api';
   import SearchSelect from '../components/SearchSelect.svelte';
   import { appState } from '../state.svelte';

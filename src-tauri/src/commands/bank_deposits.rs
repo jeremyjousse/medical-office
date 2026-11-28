@@ -186,10 +186,7 @@ pub async fn list_bank_deposits_inner(
     })
 }
 
-fn apply_bank_deposit_filters<'a>(
-    qb: &mut QueryBuilder<'a, Sqlite>,
-    filter: &'a BankDepositFilter,
-) {
+fn apply_bank_deposit_filters(qb: &mut QueryBuilder<Sqlite>, filter: &BankDepositFilter) {
     if let Some(deposit_type) = filter.deposit_type {
         qb.push(" AND bd.deposit_type = ");
         qb.push_bind(deposit_type);

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowLeft, Eye, Pencil, Plus, Trash2 } from 'lucide-svelte';
+  import { ArrowLeft, Eye, Pencil, Plus, Trash2 } from '@lucide/svelte';
   import {
     deletePayment,
     getTreatment,

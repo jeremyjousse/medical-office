@@ -207,7 +207,7 @@ pub async fn list_treatments_inner(
     })
 }
 
-fn apply_treatment_filters<'a>(qb: &mut QueryBuilder<'a, Sqlite>, filter: &'a TreatmentFilter) {
+fn apply_treatment_filters(qb: &mut QueryBuilder<Sqlite>, filter: &TreatmentFilter) {
     if let Some(patient_id) = filter.patient_id {
         qb.push(" AND mt.patient_id = ");
         qb.push_bind(patient_id);

@@ -138,10 +138,7 @@ pub async fn list_practitioners_inner(
     })
 }
 
-fn apply_practitioner_filters<'a>(
-    qb: &mut QueryBuilder<'a, Sqlite>,
-    filter: &'a PractitionerFilter,
-) {
+fn apply_practitioner_filters(qb: &mut QueryBuilder<Sqlite>, filter: &PractitionerFilter) {
     if let Some(spec_id) = filter.speciality_id {
         qb.push(" AND p.speciality_id = ");
         qb.push_bind(spec_id);
