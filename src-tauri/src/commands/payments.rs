@@ -103,7 +103,8 @@ impl From<PaymentJoinedRow> for PaymentView {
 pub struct PaymentFilter {
     pub page: Option<i64>,
     pub per_page: Option<i64>,
-    pub paid_at: Option<String>,
+    pub paid_at_gteq: Option<String>,
+    pub paid_at_lteq: Option<String>,
     pub payment_type: Option<i64>,
 }
 
@@ -323,9 +324,15 @@ pub async fn list_payments_inner(
 }
 
 fn apply_payment_filters(qb: &mut QueryBuilder<Sqlite>, filter: &PaymentFilter) {
-    if let Some(ref paid_at) = filter.paid_at {
-        if let Some(norm) = normalize_rails_date(paid_at) {
-            qb.push(" AND SUBSTR(COALESCE(pay.paid_at, ''), 1, 10) = ");
+    if let Some(ref gteq) = filter.paid_at_gteq {
+        if let Some(norm) = normalize_rails_date(gteq) {
+            qb.push(" AND SUBSTR(COALESCE(pay.paid_at, ''), 1, 10) >= ");
+            qb.push_bind(norm);
+        }
+    }
+    if let Some(ref lteq) = filter.paid_at_lteq {
+        if let Some(norm) = normalize_rails_date(lteq) {
+            qb.push(" AND SUBSTR(COALESCE(pay.paid_at, ''), 1, 10) <= ");
             qb.push_bind(norm);
         }
     }
@@ -1363,7 +1370,7 @@ mod tests {
         assert_eq!(filtered.filtered_total, 2);
         assert_eq!(filtered.grand_total_amount, 35.15);
 
-        // Paginated payments index & filters (paid_at + payment_type)
+        // Paginated payments index & filters (paid_at range + payment_type)
         let page1 = list_payments_inner(
             &pool,
             user_id,
@@ -1380,11 +1387,37 @@ mod tests {
         assert_eq!(page1.items.len(), 2);
         assert_eq!(page1.items[0].paid_at.as_deref(), Some("2026-04-03"));
 
+        let gteq_only = list_payments_inner(
+            &pool,
+            user_id,
+            PaymentFilter {
+                paid_at_gteq: Some("2026-04-02".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(gteq_only.filtered_total, 1);
+        assert_eq!(gteq_only.items[0].paid_at.as_deref(), Some("2026-04-03"));
+
+        let lteq_only = list_payments_inner(
+            &pool,
+            user_id,
+            PaymentFilter {
+                paid_at_lteq: Some("2026-04-01 23:59:59".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(lteq_only.filtered_total, 3);
+
         let by_filter = list_payments_inner(
             &pool,
             user_id,
             PaymentFilter {
-                paid_at: Some("2026-04-01 09:00:00".to_string()),
+                paid_at_gteq: Some("2026-04-01 09:00:00".to_string()),
+                paid_at_lteq: Some("2026-04-01".to_string()),
                 payment_type: Some(1),
                 ..Default::default()
             },
@@ -1397,5 +1430,33 @@ mod tests {
             .items
             .iter()
             .all(|p| p.payment_bank_check.is_some()));
+
+        let two_bounds = list_payments_inner(
+            &pool,
+            user_id,
+            PaymentFilter {
+                paid_at_gteq: Some("2026-04-01".to_string()),
+                paid_at_lteq: Some("2026-04-03".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(two_bounds.filtered_total, 4);
+
+        let inverted = list_payments_inner(
+            &pool,
+            user_id,
+            PaymentFilter {
+                paid_at_gteq: Some("2026-04-05".to_string()),
+                paid_at_lteq: Some("2026-04-01".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(inverted.total, 4);
+        assert_eq!(inverted.filtered_total, 0);
+        assert!(inverted.items.is_empty());
     }
 }
