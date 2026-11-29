@@ -26,6 +26,7 @@
   let loading = $state(false);
   let deleteTarget = $state<PatientView | null>(null);
   let deleting = $state(false);
+  let openDropdownId = $state<number | null>(null);
 
   async function loadIndex(targetPage = appState.patientFilters.page) {
     loading = true;
@@ -77,8 +78,24 @@
   }
 
   function closeDropdownMenu() {
+    openDropdownId = null;
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
+    }
+  }
+
+  function handleWindowClick(e: MouseEvent) {
+    if (
+      openDropdownId !== null &&
+      !(e.target instanceof Element && e.target.closest('[data-patient-actions-dropdown]'))
+    ) {
+      openDropdownId = null;
+    }
+  }
+
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && openDropdownId !== null) {
+      closeDropdownMenu();
     }
   }
 
@@ -102,6 +119,8 @@
     }
   }
 </script>
+
+<svelte:window onclick={handleWindowClick} onkeydown={handleWindowKeydown} />
 
 <div class="mx-auto max-w-7xl px-4 py-6">
   <div class="card bg-base-100 border-base-300 border shadow-xs">
@@ -269,12 +288,19 @@
                         <Pencil class="h-3.5 w-3.5" />
                         {appState.tr('edit')}
                       </button>
-                      <div class="dropdown dropdown-end join-item">
+                      <div
+                        class={`dropdown dropdown-end join-item ${openDropdownId === item.id ? 'dropdown-open' : ''}`}
+                        data-patient-actions-dropdown
+                      >
                         <button
                           type="button"
                           tabindex="0"
                           class="btn btn-xs btn-outline join-item px-1.5"
                           aria-label={appState.tr('actions')}
+                          aria-expanded={openDropdownId === item.id}
+                          onclick={() => {
+                            openDropdownId = openDropdownId === item.id ? null : item.id;
+                          }}
                         >
                           <ChevronDown class="h-3.5 w-3.5" />
                         </button>

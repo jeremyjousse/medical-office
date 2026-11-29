@@ -23,10 +23,33 @@
 
   let pendingImportPath = $state<string | null>(null);
   let busy = $state(false);
+  let mobileMenuOpen = $state(false);
+  let settingsMenuOpen = $state(false);
+  let mobileDropdownEl = $state<HTMLDivElement | null>(null);
+  let settingsDropdownEl = $state<HTMLDivElement | null>(null);
 
   function closeMenus() {
+    mobileMenuOpen = false;
+    settingsMenuOpen = false;
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
+    }
+  }
+
+  function handleWindowClick(e: MouseEvent) {
+    const target = e.target;
+    if (!(target instanceof Node)) return;
+    if (mobileMenuOpen && mobileDropdownEl && !mobileDropdownEl.contains(target)) {
+      mobileMenuOpen = false;
+    }
+    if (settingsMenuOpen && settingsDropdownEl && !settingsDropdownEl.contains(target)) {
+      settingsMenuOpen = false;
+    }
+  }
+
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && (mobileMenuOpen || settingsMenuOpen)) {
+      closeMenus();
     }
   }
 
@@ -99,6 +122,8 @@
   }
 </script>
 
+<svelte:window onclick={handleWindowClick} onkeydown={handleWindowKeydown} />
+
 <header class="navbar bg-base-100 border-base-300 no-print border-b px-4 shadow-xs">
   <div class="navbar-start gap-2">
     <a
@@ -114,8 +139,21 @@
     </a>
 
     {#if appState.isInitialized}
-      <div class="dropdown lg:hidden">
-        <button type="button" tabindex="0" class="btn btn-ghost btn-sm" aria-label="Menu">
+      <div
+        bind:this={mobileDropdownEl}
+        class={`dropdown lg:hidden ${mobileMenuOpen ? 'dropdown-open' : ''}`}
+      >
+        <button
+          type="button"
+          tabindex="0"
+          class="btn btn-ghost btn-sm"
+          aria-label="Menu"
+          aria-expanded={mobileMenuOpen}
+          onclick={() => {
+            settingsMenuOpen = false;
+            mobileMenuOpen = !mobileMenuOpen;
+          }}
+        >
           <svg
             xmlns="http://www.w3.org/2000/svg"
             class="h-5 w-5"
@@ -293,12 +331,20 @@
     </div>
 
     {#if appState.isInitialized}
-      <div class="dropdown dropdown-end">
+      <div
+        bind:this={settingsDropdownEl}
+        class={`dropdown dropdown-end ${settingsMenuOpen ? 'dropdown-open' : ''}`}
+      >
         <button
           type="button"
           tabindex="0"
           class="btn btn-ghost btn-sm gap-1"
           aria-label={appState.tr('navSettings')}
+          aria-expanded={settingsMenuOpen}
+          onclick={() => {
+            mobileMenuOpen = false;
+            settingsMenuOpen = !settingsMenuOpen;
+          }}
         >
           <Settings class="h-4 w-4" />
           <span class="hidden sm:inline">{appState.tr('navSettings')}</span>
