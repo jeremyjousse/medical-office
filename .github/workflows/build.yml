@@ -25,30 +25,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-      - name: Rust setup
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup toolchain and dependencies
+        uses: ./.github/actions/setup
         with:
-          components: rustfmt, clippy
-          targets: ${{ matrix.rust-targets }}
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: '. -> target'
-      - name: Setup mise tools
-        uses: jdx/mise-action@v5
-      - name: Get pnpm store directory
-        id: pnpm-cache
-        shell: bash
-        run: echo "store_path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-      - name: Cache pnpm store
-        uses: actions/cache@v6
-        with:
-          path: ${{ steps.pnpm-cache.outputs.store_path }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-store-
-      - name: Install dependencies
-        run: pnpm i --frozen-lockfile
+          rust: 'true'
+          rust-targets: ${{ matrix.rust-targets }}
+          rust-cache: 'true'
+          pnpm: 'true'
       - name: Build Tauri bundle
         uses: tauri-apps/tauri-action@v1
         env:
