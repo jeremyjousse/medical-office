@@ -79,7 +79,7 @@ pub async fn open_document_scan_in_viewer(
 }
 
 #[cfg(target_os = "macos")]
-fn open_path_in_macos_viewer(path: &Path) -> Result<(), AppError> {
+pub(crate) fn open_path_in_macos_viewer(path: &Path) -> Result<(), AppError> {
     let status = std::process::Command::new("open")
         .arg(path)
         .status()
@@ -93,7 +93,7 @@ fn open_path_in_macos_viewer(path: &Path) -> Result<(), AppError> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn open_path_in_macos_viewer(_path: &Path) -> Result<(), AppError> {
+pub(crate) fn open_path_in_macos_viewer(_path: &Path) -> Result<(), AppError> {
     Err(AppError::message(
         "Opening in the default viewer is only supported on macOS.",
     ))

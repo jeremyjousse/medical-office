@@ -613,6 +613,8 @@ export const listPayments = (filter: PaymentFilter) =>
   invoke<PaginatedResult<PaymentView>>('list_payments', { filter });
 export const listPaymentListing = (filter: PaymentListingFilter) =>
   invoke<PaymentListingResult>('list_payment_listing', { filter });
+export const openPaymentListingPdf = (filter: PaymentListingFilter, locale: Locale) =>
+  invoke<void>('open_payment_listing_pdf', { filter, locale });
 export const getPayment = (id: number) => invoke<PaymentView>('get_payment', { id });
 export const createPayment = (input: PaymentInput) =>
   invoke<PaymentView>('create_payment', { input });
@@ -626,6 +628,8 @@ export const listTreatmentOptionsForPayment = () =>
 export const listBankDeposits = (filter: BankDepositFilter) =>
   invoke<PaginatedResult<BankDepositView>>('list_bank_deposits', { filter });
 export const getBankDeposit = (id: number) => invoke<BankDepositDetail>('get_bank_deposit', { id });
+export const openBankDepositPdf = (id: number, locale: Locale) =>
+  invoke<void>('open_bank_deposit_pdf', { id, locale });
 export const listPendingBankChecks = () =>
   invoke<BankCheckDepositRow[]>('list_pending_bank_checks');
 export const listBankAccountOptions = () => invoke<BankAccount[]>('list_bank_account_options');

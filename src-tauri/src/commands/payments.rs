@@ -219,6 +219,23 @@ pub async fn list_payment_listing(
 }
 
 #[tauri::command]
+pub async fn open_payment_listing_pdf(
+    filter: PaymentListingFilter,
+    locale: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), AppError> {
+    let (pool, user, _) = state.require_active_context().await?;
+    let listing = list_payment_listing_inner(&pool, user.id, filter.clone()).await?;
+    let bytes = crate::pdf::build_payment_listing_pdf(
+        &listing,
+        &filter,
+        crate::pdf::PdfLocale::from_opt(locale.as_deref()),
+    );
+    let path = crate::pdf::write_temp_pdf("payment-listing", &bytes)?;
+    crate::commands::document_scans::open_path_in_macos_viewer(&path)
+}
+
+#[tauri::command]
 pub async fn get_payment(id: i64, state: State<'_, AppState>) -> Result<PaymentView, AppError> {
     let (pool, user, _) = state.require_active_context().await?;
     get_payment_inner(&pool, user.id, id).await

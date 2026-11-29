@@ -8,6 +8,7 @@
     listBankAccountOptions,
     listBankDeposits,
     listPendingBankChecks,
+    openBankDepositPdf,
     parseApiError,
     type BankAccount,
     type BankCheckDepositRow,
@@ -34,6 +35,7 @@
   let loading = $state(false);
   let deleteTarget = $state<BankDepositView | null>(null);
   let deleting = $state(false);
+  let printing = $state(false);
 
   // New deposit form state
   let bankAccounts = $state<BankAccount[]>([]);
@@ -200,6 +202,18 @@
       appState.addFlash('error', parseApiError(err, appState.locale).message);
     } finally {
       deleting = false;
+    }
+  }
+
+  async function handlePrint() {
+    if (!detail) return;
+    printing = true;
+    try {
+      await openBankDepositPdf(detail.deposit.id, appState.locale);
+    } catch (err) {
+      appState.addFlash('error', parseApiError(err, appState.locale).message);
+    } finally {
+      printing = false;
     }
   }
 </script>
@@ -517,8 +531,17 @@
           >
             <h1 class="text-xl font-bold">{appState.tr('bankDepositDetailTitle')}</h1>
             <div class="flex items-center gap-2">
-              <button type="button" class="btn btn-sm btn-primary" onclick={() => window.print()}>
-                <Printer class="h-4 w-4" />
+              <button
+                type="button"
+                class="btn btn-sm btn-primary"
+                disabled={printing || !detail}
+                onclick={handlePrint}
+              >
+                {#if printing}
+                  <span class="loading loading-spinner loading-xs"></span>
+                {:else}
+                  <Printer class="h-4 w-4" />
+                {/if}
                 {appState.tr('print')}
               </button>
               <button
