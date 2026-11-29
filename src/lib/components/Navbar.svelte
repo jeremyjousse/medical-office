@@ -5,25 +5,12 @@
     Building2,
     Landmark,
     ClipboardList,
-    Upload,
-    Download,
     Users,
     Globe,
-    RefreshCw,
   } from '@lucide/svelte';
-  import {
-    exportSqliteDb,
-    importSqliteDb,
-    parseApiError,
-    pickSaveSqliteFile,
-    pickSqliteFile,
-    switchUser,
-  } from '../api';
+  import { parseApiError, switchUser } from '../api';
   import { appState } from '../state.svelte';
-  import Modal from './Modal.svelte';
 
-  let pendingImportPath = $state<string | null>(null);
-  let busy = $state(false);
   let mobileMenuOpen = $state(false);
   let settingsMenuOpen = $state(false);
   let mobileDropdownEl = $state<HTMLDivElement | null>(null);
@@ -58,49 +45,6 @@
     return active ? 'btn btn-sm btn-primary' : 'btn btn-sm btn-ghost';
   }
 
-  async function handleStartImport() {
-    closeMenus();
-    try {
-      const selected = await pickSqliteFile();
-      if (!selected) return;
-      pendingImportPath = selected;
-    } catch (err) {
-      appState.addFlash('error', parseApiError(err, appState.locale).message);
-    }
-  }
-
-  async function confirmImport() {
-    if (!pendingImportPath) return;
-    busy = true;
-    try {
-      const status = await importSqliteDb(pendingImportPath);
-      await appState.applyDbStatus(status);
-      pendingImportPath = null;
-      appState.addFlash('success', appState.tr('setupImportedSuccess'));
-      if (status.needs_office_setup) {
-        appState.navigate('/office/edit');
-      } else {
-        appState.navigate('/');
-      }
-    } catch (err) {
-      appState.addFlash('error', parseApiError(err, appState.locale).message);
-    } finally {
-      busy = false;
-    }
-  }
-
-  async function handleExportDb() {
-    closeMenus();
-    try {
-      const dest = await pickSaveSqliteFile();
-      if (!dest) return;
-      await exportSqliteDb(dest);
-      appState.addFlash('success', appState.tr('setupExportSuccess', { path: dest }));
-    } catch (err) {
-      appState.addFlash('error', parseApiError(err, appState.locale).message);
-    }
-  }
-
   async function handleSwitchUser(userId: number) {
     closeMenus();
     try {
@@ -120,11 +64,6 @@
     } catch (err) {
       appState.addFlash('error', parseApiError(err, appState.locale).message);
     }
-  }
-
-  function handleCheckUpdates() {
-    closeMenus();
-    void appState.checkUpdatesManually();
   }
 </script>
 
@@ -336,34 +275,28 @@
       </button>
     </div>
 
-    <div
-      bind:this={settingsDropdownEl}
-      class={`dropdown dropdown-end ${settingsMenuOpen ? 'dropdown-open' : ''}`}
-    >
-      <button
-        type="button"
-        tabindex="0"
-        class="btn btn-ghost btn-sm relative gap-1"
-        aria-label={appState.tr('navSettings')}
-        aria-expanded={settingsMenuOpen}
-        onclick={() => {
-          mobileMenuOpen = false;
-          settingsMenuOpen = !settingsMenuOpen;
-        }}
+    {#if appState.isInitialized}
+      <div
+        bind:this={settingsDropdownEl}
+        class={`dropdown dropdown-end ${settingsMenuOpen ? 'dropdown-open' : ''}`}
       >
-        <Settings class="h-4 w-4" />
-        <span class="hidden sm:inline">{appState.tr('navSettings')}</span>
-        {#if appState.pendingUpdate}
-          <span
-            class="badge badge-primary badge-xs absolute top-1 right-1 h-2 w-2 p-0"
-            aria-label={appState.tr('updateAvailableBadge')}
-          ></span>
-        {/if}
-      </button>
-      <ul
-        class="dropdown-content menu bg-base-100 rounded-box border-base-300 z-50 mt-2 w-64 border p-2 shadow-lg"
-      >
-        {#if appState.isInitialized}
+        <button
+          type="button"
+          tabindex="0"
+          class="btn btn-ghost btn-sm gap-1"
+          aria-label={appState.tr('navSettings')}
+          aria-expanded={settingsMenuOpen}
+          onclick={() => {
+            mobileMenuOpen = false;
+            settingsMenuOpen = !settingsMenuOpen;
+          }}
+        >
+          <Settings class="h-4 w-4" />
+          <span class="hidden sm:inline">{appState.tr('navSettings')}</span>
+        </button>
+        <ul
+          class="dropdown-content menu bg-base-100 rounded-box border-base-300 z-50 mt-2 w-64 border p-2 shadow-lg"
+        >
           <li>
             <a
               href="#/office/edit"
@@ -404,20 +337,6 @@
             </a>
           </li>
 
-          <li class="menu-title mt-1"><span>DB</span></li>
-          <li>
-            <button type="button" onclick={handleStartImport}>
-              <Upload class="h-4 w-4" />
-              {appState.tr('navImportDb')}
-            </button>
-          </li>
-          <li>
-            <button type="button" onclick={handleExportDb}>
-              <Download class="h-4 w-4" />
-              {appState.tr('navExportDb')}
-            </button>
-          </li>
-
           {#if appState.users.length > 1}
             <li class="menu-title mt-1">
               <span class="flex items-center gap-1">
@@ -438,35 +357,8 @@
               </li>
             {/each}
           {/if}
-        {/if}
-
-        <li class="menu-title mt-1"><span>{appState.tr('updateTitle')}</span></li>
-        <li>
-          <button type="button" class="justify-between" onclick={handleCheckUpdates}>
-            <span class="flex items-center gap-2">
-              <RefreshCw class="h-4 w-4" />
-              {appState.tr('navCheckUpdates')}
-            </span>
-            {#if appState.pendingUpdate}
-              <span class="badge badge-primary badge-xs">v{appState.pendingUpdate.version}</span>
-            {/if}
-          </button>
-        </li>
-      </ul>
-    </div>
+        </ul>
+      </div>
+    {/if}
   </div>
 </header>
-
-<Modal
-  open={pendingImportPath !== null}
-  title={appState.tr('setupImportConfirmTitle')}
-  confirmLabel={appState.tr('confirm')}
-  loading={busy}
-  onConfirm={confirmImport}
-  onCancel={() => (pendingImportPath = null)}
->
-  <p>{appState.tr('setupImportConfirmBody')}</p>
-  {#if pendingImportPath}
-    <p class="bg-base-200 mt-2 rounded p-2 font-mono text-xs break-all">{pendingImportPath}</p>
-  {/if}
-</Modal>

@@ -13,15 +13,11 @@ const en = {
   navMyOffice: 'My Office',
   navBankAccounts: 'Bank Accounts',
   navTreatmentTypes: 'Medical Treatment Types',
-  navImportDb: 'Import SQLite DB',
-  navExportDb: 'Export SQLite DB',
   navProfile: 'Active Profile',
   navLanguage: 'Language',
-  navCheckUpdates: 'Check for updates',
 
   // Software Update
   updateTitle: 'Software Update',
-  updateAvailableBadge: 'Update available',
   updateChecking: 'Checking for updates...',
   updateUpToDate: 'Medical Office is up to date.',
   updateUpToDateVersion: 'Medical Office is up to date (v{version}).',
@@ -390,15 +386,11 @@ const fr: Record<TranslationKey, string> = {
   navMyOffice: 'Mon cabinet',
   navBankAccounts: 'Comptes bancaires',
   navTreatmentTypes: 'Types de soins',
-  navImportDb: 'Importer une base SQLite',
-  navExportDb: 'Exporter la base SQLite',
   navProfile: 'Profil actif',
   navLanguage: 'Langue',
-  navCheckUpdates: 'Rechercher des mises à jour',
 
   // Software Update
   updateTitle: 'Mise à jour logicielle',
-  updateAvailableBadge: 'Mise à jour disponible',
   updateChecking: 'Recherche de mises à jour...',
   updateUpToDate: 'Cabinet Médical est à jour.',
   updateUpToDateVersion: 'Cabinet Médical est à jour (v{version}).',

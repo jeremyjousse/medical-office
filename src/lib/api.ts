@@ -1,5 +1,6 @@
 import { getVersion } from '@tauri-apps/api/app';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { check, type DownloadEvent, type Update } from '@tauri-apps/plugin-updater';
@@ -685,3 +686,14 @@ export async function getAppVersion(): Promise<string> {
 export async function relaunchApp(): Promise<void> {
   await relaunch();
 }
+
+// Native macOS Menu
+export type NativeMenuAction = 'check-updates' | 'import-db' | 'export-db';
+
+export const syncNativeMenu = (locale: Locale, dbInitialized: boolean) =>
+  invoke<void>('sync_native_menu', { locale, dbInitialized });
+
+export const onNativeMenuAction = (handler: (action: NativeMenuAction) => void) =>
+  listen<NativeMenuAction>('native-menu-action', (event) => {
+    handler(event.payload);
+  });

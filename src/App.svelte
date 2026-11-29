@@ -1,6 +1,16 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import {
+    exportSqliteDb,
+    importSqliteDb,
+    onNativeMenuAction,
+    parseApiError,
+    pickSaveSqliteFile,
+    pickSqliteFile,
+    syncNativeMenu,
+  } from './lib/api';
   import Flash from './lib/components/Flash.svelte';
+  import Modal from './lib/components/Modal.svelte';
   import Navbar from './lib/components/Navbar.svelte';
   import UpdateModal from './lib/components/UpdateModal.svelte';
   import { appState } from './lib/state.svelte';
@@ -20,14 +30,87 @@
   import TreatmentTypes from './lib/views/TreatmentTypes.svelte';
   import Treatments from './lib/views/Treatments.svelte';
 
+  let pendingImportPath = $state<string | null>(null);
+  let importBusy = $state(false);
+
+  async function handleStartImport() {
+    if (!appState.isInitialized || importBusy) return;
+    try {
+      const selected = await pickSqliteFile();
+      if (!selected) return;
+      pendingImportPath = selected;
+    } catch (err) {
+      appState.addFlash('error', parseApiError(err, appState.locale).message);
+    }
+  }
+
+  async function confirmImport() {
+    if (!pendingImportPath) return;
+    importBusy = true;
+    try {
+      const status = await importSqliteDb(pendingImportPath);
+      await appState.applyDbStatus(status);
+      pendingImportPath = null;
+      appState.addFlash('success', appState.tr('setupImportedSuccess'));
+      if (status.needs_office_setup) {
+        appState.navigate('/office/edit');
+      } else {
+        appState.navigate('/');
+      }
+    } catch (err) {
+      appState.addFlash('error', parseApiError(err, appState.locale).message);
+    } finally {
+      importBusy = false;
+    }
+  }
+
+  async function handleExportDb() {
+    if (!appState.isInitialized) return;
+    try {
+      const dest = await pickSaveSqliteFile();
+      if (!dest) return;
+      await exportSqliteDb(dest);
+      appState.addFlash('success', appState.tr('setupExportSuccess', { path: dest }));
+    } catch (err) {
+      appState.addFlash('error', parseApiError(err, appState.locale).message);
+    }
+  }
+
+  $effect(() => {
+    void syncNativeMenu(appState.locale, appState.isInitialized).catch(() => {});
+  });
+
   onMount(() => {
     const onHashChange = () => {
       appState.hash = window.location.hash || '#/';
     };
     window.addEventListener('hashchange', onHashChange);
+
+    let destroyed = false;
+    let unlistenMenu: (() => void) | null = null;
+    void onNativeMenuAction((action) => {
+      if (action === 'check-updates') {
+        void appState.checkUpdatesManually();
+      } else if (action === 'import-db') {
+        void handleStartImport();
+      } else if (action === 'export-db') {
+        void handleExportDb();
+      }
+    }).then((unlisten) => {
+      if (destroyed) {
+        unlisten();
+      } else {
+        unlistenMenu = unlisten;
+      }
+    });
+
     appState.init();
     void appState.checkUpdatesSilently();
-    return () => window.removeEventListener('hashchange', onHashChange);
+    return () => {
+      destroyed = true;
+      window.removeEventListener('hashchange', onHashChange);
+      unlistenMenu?.();
+    };
   });
 </script>
 
@@ -35,6 +118,21 @@
   <Navbar />
   <Flash />
   <UpdateModal />
+  <Modal
+    open={pendingImportPath !== null}
+    title={appState.tr('setupImportConfirmTitle')}
+    confirmLabel={appState.tr('confirm')}
+    loading={importBusy}
+    onConfirm={confirmImport}
+    onCancel={() => {
+      if (!importBusy) pendingImportPath = null;
+    }}
+  >
+    <p>{appState.tr('setupImportConfirmBody')}</p>
+    {#if pendingImportPath}
+      <p class="bg-base-200 mt-2 rounded p-2 font-mono text-xs break-all">{pendingImportPath}</p>
+    {/if}
+  </Modal>
 
   <main class="flex-1">
     {#if appState.initializing}
