@@ -15,7 +15,7 @@ See `docs/architecture.md` and `docs/database.md` for detailed diagrams and sche
 ### Frontend (`src/`)
 
 - `src/App.svelte`: Top-level hash-router shell (`#/`, `#/setup`, `#/office/edit`, `#/patients`, `#/practitioners`, `#/medical_treatment_types`, `#/bank_accounts`, `#/medical_treatments`, `#/payments`, `#/bank_deposits`).
-- `src/lib/api.ts`: Single IPC boundary wrapping `@tauri-apps/api/core` (`invoke`, `convertFileSrc`), `@tauri-apps/api/app` (`getVersion`), `@tauri-apps/plugin-dialog` (`open`, `save`), `@tauri-apps/plugin-updater` (`check`), and `@tauri-apps/plugin-process` (`relaunch`), plus TypeScript DTOs and `parseApiError`.
+- `src/lib/api.ts`: Single IPC boundary wrapping `@tauri-apps/api/core` (`invoke`, `convertFileSrc`), `@tauri-apps/api/event` (`listen`), `@tauri-apps/api/app` (`getVersion`), `@tauri-apps/plugin-dialog` (`open`, `save`), `@tauri-apps/plugin-updater` (`check`), and `@tauri-apps/plugin-process` (`relaunch`), plus TypeScript DTOs and `parseApiError`.
 - `src/lib/state.svelte.ts`: Svelte 5 runes singleton (`appState`) managing DB initialization state, hash routing, active user/office, filters, locale, flash messages, and in-app updater state.
 - `src/lib/i18n.ts`: Bilingual EN/FR dictionary and error-code translator.
 - `src/lib/components/`: Reusable UI components (`Navbar`, `Flash`, `Modal`, `UpdateModal`, `Pagination`, `SearchSelect`, `PatientAutocomplete`, `TreatmentForm`, `PaymentForm`).
@@ -28,7 +28,8 @@ See `docs/architecture.md` and `docs/database.md` for detailed diagrams and sche
 
 ### Backend (`src-tauri/src/`)
 
-- `src-tauri/src/lib.rs`: Tauri composition root (`tauri::Builder`, dialog/process/updater plugins, `AppState` setup, command handler registration).
+- `src-tauri/src/lib.rs`: Tauri composition root (`tauri::Builder`, dialog/process/updater plugins, native menu setup/events, `AppState` setup, command handler registration).
+- `src-tauri/src/menu.rs`: Native macOS menu bar (`App`, `File`, `Edit`, `View`, `Window`), `EN`/`FR` localization, `sync_native_menu` state sync, and `native-menu-action` event dispatch.
 - `src-tauri/src/db.rs`: `AppState` (`SqlitePool` + `active_user_id` behind `RwLock`), SQLite schema validation, empty DB creation/seeding, import/export (`VACUUM INTO`), and `settings.json` persistence in `app_data_dir`.
 - `src-tauri/src/models.rs`: Domain structs, filter/input DTOs, `RailsBool` / `RailsDecimal` SQLx codecs, integer-cents helpers, CSV/titlecase/date helpers.
 - `src-tauri/src/pdf.rs`: A4 PDF 1.4 generator (`Helvetica` + `WinAnsiEncoding`) for bank deposit slips and payment listings.

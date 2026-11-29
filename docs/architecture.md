@@ -9,7 +9,7 @@ Svelte Views & Components (src/lib/views/, src/lib/components/)
   │  reads/mutates reactive state (src/lib/state.svelte.ts)
   ▼
 IPC Client Boundary (src/lib/api.ts)
-  │  invoke() / convertFileSrc() / plugin-dialog / plugin-updater / plugin-process
+  │  invoke() / listen() / convertFileSrc() / plugin-dialog / plugin-updater / plugin-process
   ▼
 Tauri Command Handlers (src-tauri/src/commands/*.rs)
   │  validates inputs (error.rs), resolves active user/office (db.rs)
@@ -24,13 +24,14 @@ SQLite Pool + Local Filesystem (AppState in src-tauri/src/db.rs)
 ## Frontend (`src/`)
 
 - **Hash Routing (`src/lib/state.svelte.ts` + `src/App.svelte`)**: Client-side hash navigation (`#/`, `#/setup`, `#/patients`, `#/medical_treatments`, `#/payments`, `#/bank_deposits`, etc.) with filter state preserved per section.
-- **IPC Boundary (`src/lib/api.ts`)**: All Tauri `invoke` calls, file-picker dialogs (`@tauri-apps/plugin-dialog`), asset URL conversions (`convertFileSrc`), and updater/relaunch calls (`@tauri-apps/plugin-updater`, `@tauri-apps/plugin-process`) are centralized here so views remain decoupled from `@tauri-apps/*`.
+- **IPC Boundary (`src/lib/api.ts`)**: All Tauri `invoke` calls, native menu event listeners (`listen`), file-picker dialogs (`@tauri-apps/plugin-dialog`), asset URL conversions (`convertFileSrc`), and updater/relaunch calls (`@tauri-apps/plugin-updater`, `@tauri-apps/plugin-process`) are centralized here so views remain decoupled from `@tauri-apps/*`.
 - **Styling & Print (`src/app.css`)**: Uses Tailwind CSS v4 + DaisyUI v5, with `@media print` rules hiding navigation/chrome for printable payment listings.
 - **Localization (`src/lib/i18n.ts`)**: Supports English (`en`) and French (`fr`), persisted in `localStorage` under `medical-office.locale`.
 
 ## Backend (`src-tauri/src/`)
 
-- **Composition Root (`lib.rs`)**: Registers `tauri_plugin_dialog`, `tauri_plugin_process`, and `tauri_plugin_updater`, initializes `AppState` with `app.path().app_data_dir()`, restores saved settings if present, and exposes all Tauri commands.
+- **Composition Root (`lib.rs`)**: Registers `tauri_plugin_dialog`, `tauri_plugin_process`, and `tauri_plugin_updater`, initializes `AppState` with `app.path().app_data_dir()`, restores saved settings if present, sets up the native macOS menu bar (`menu.rs`), and exposes all Tauri commands.
+- **Native Menu (`menu.rs`)**: Builds the macOS menu bar (`App`, `File`, `Edit`, `View`, `Window`), synchronizes `EN`/`FR` labels and DB menu availability via `sync_native_menu`, and emits `native-menu-action` events for update checks and DB import/export.
 - **State & Lifecycle (`db.rs`)**: `AppState` holds `RwLock<Option<SqlitePool>>` and `RwLock<Option<i64>>` (`active_user_id`). Every user-scoped command resolves `(pool, user, office)` via `require_active_context()`.
 - **Domain Commands (`commands/`)**:
   - `db_setup.rs`: DB status, create empty DB, import/export SQLite DB, user listing and switching.

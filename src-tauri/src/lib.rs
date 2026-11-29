@@ -1,6 +1,7 @@
 pub mod commands;
 pub mod db;
 pub mod error;
+pub mod menu;
 pub mod models;
 pub mod pdf;
 pub mod seed;
@@ -14,21 +15,30 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .on_menu_event(|app, event| {
+            menu::handle_menu_event(app, event.id().as_ref());
+        })
         .setup(|app| {
             let app_data_dir = app
                 .path()
                 .app_data_dir()
                 .expect("failed to resolve macOS app data directory");
             let state = AppState::new(app_data_dir);
-            tauri::async_runtime::block_on(async {
-                if let Err(err) = state.init_from_saved_settings().await {
-                    eprintln!("Failed to load saved DB settings: {err}");
+            let db_initialized = tauri::async_runtime::block_on(async {
+                match state.init_from_saved_settings().await {
+                    Ok(status) => status.initialized,
+                    Err(err) => {
+                        eprintln!("Failed to load saved DB settings: {err}");
+                        false
+                    }
                 }
             });
             app.manage(state);
+            menu::setup_native_menu(app, db_initialized)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            menu::sync_native_menu,
             commands::db_setup::get_db_status,
             commands::db_setup::import_sqlite_db,
             commands::db_setup::create_empty_db,
