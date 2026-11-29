@@ -1,3 +1,9 @@
+## [0.2.1](https://github.com/jeremyjousse/medical-office/compare/0.2.0...0.2.1) (2026-11-29)
+
+### Bug Fixes
+
+* generate and open PDFs for bank deposit slips and payment listings ([304f3e0](https://github.com/jeremyjousse/medical-office/commit/304f3e0099c1afaf1fcf9d936995b446c2253135))
+
 # [0.2.0](https://github.com/jeremyjousse/medical-office/compare/0.1.0...0.2.0) (2026-11-28)
 
 ### Bug Fixes
