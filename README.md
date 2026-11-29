@@ -10,6 +10,7 @@ Desktop medical practice management application for macOS built with **Tauri v2*
 - **Medical Treatments & Payments**: Track treatments (`unpaid` / `paid`), record cash/check/card/transfer payments with automatic status recalculation, and generate printable payment listing PDFs opened in the macOS viewer.
 - **Bank Deposits**: Atomic check and cash deposit creation linking `payment_bank_checks` and `payments` inside SQLite transactions, with printable bank deposit slip PDFs.
 - **Document Scans**: Attach images (`jpg`, `jpeg`, `gif`, `png`) and PDFs to patients with automatic 100×100 aspect-fit thumbnails and macOS Quick Look / Preview integration.
+- **In-App Auto-Updates**: Non-blocking startup update check and manual "Check for updates" menu with download progress and restart confirmation (`tauri-plugin-updater`).
 - **Bilingual UI**: English and French interface (`src/lib/i18n.ts`).
 
 ## Prerequisites
@@ -44,6 +45,7 @@ mise run dev
 | `mise run test` | Run Rust unit and integration tests via `cargo nextest` |
 | `mise run test_coverage` | Generate LCOV coverage report (`lcov.info`) |
 | `mise run build` | Build release `.app` and `.dmg` bundles (`pnpm tauri build`) |
+| `mise run keygen` | Generate a Minisign keypair for Tauri updater artifact signing (`~/.tauri/medical-office.key`) |
 | `mise run install` | Build and install `Medical Office.app` to `/Applications` (removes quarantine) |
 | `mise run update` | Download and install the latest Universal macOS (`arm64` + `x86_64`) GitHub release to `/Applications` |
 | `mise run reset_db` | Delete local SQLite database and `settings.json` from `~/Library/Application Support/fr.jousse.medical-office` |
@@ -51,6 +53,43 @@ mise run dev
 ## Releases
 
 GitHub Releases distribute a single macOS Universal binary (`universal-apple-darwin`) supporting both Apple Silicon (`arm64`) and Intel (`x86_64`) Macs as `.dmg` and `.app.tar.gz` assets. Local `mise run build` builds for the host architecture; run `pnpm tauri build --target universal-apple-darwin` (with both `aarch64-apple-darwin` and `x86_64-apple-darwin` Rust targets installed) to build a Universal binary locally.
+
+### First-Install Gatekeeper Behavior (Ad-Hoc Signing)
+
+Release builds use macOS ad-hoc code signing (`bundle.macOS.signingIdentity: "-"`) without an Apple Developer ID certificate or Apple notarization. On a fresh installation from a downloaded `.dmg` or `.app.tar.gz`, macOS Gatekeeper flags the app as coming from an unidentified developer:
+
+- **GUI bypass**: Attempt to open the app once, then approve it in **System Settings → Privacy & Security → Open Anyway**.
+- **CLI install/update**: `mise run install` and `mise run update` automatically strip the `com.apple.quarantine` extended attribute after copying `Medical Office.app` to `/Applications`.
+
+Once installed and approved, in-app updates via `tauri-plugin-updater` verify Minisign signatures directly and replace the bundle in place.
+
+### Updater Key Generation, Local `.env`, and CI Secrets
+
+1. **Generate a Minisign keypair** (do not commit the private `.key` file or `.env`):
+
+   ```bash
+   mise run keygen
+   ```
+
+   This writes `~/.tauri/medical-office.key` (private key) and `~/.tauri/medical-office.key.pub` (public key). Put the public key contents into `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`.
+
+2. **Optional local `.env` setup** (only needed when producing signed updater artifacts locally):
+
+   ```bash
+   cp .env.sample .env
+   ```
+
+   Set `TAURI_SIGNING_PRIVATE_KEY` (file path or raw key contents) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (if set). `mise.toml` loads `.env` automatically with output redaction when present and skips it when absent, so `mise run build` and `mise run install` still succeed with `bundle.createUpdaterArtifacts: false` by default. To generate signed `.app.tar.gz` + `.app.tar.gz.sig` updater artifacts locally:
+
+   ```bash
+   mise exec -- pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
+   ```
+
+3. **Configure GitHub Actions CI secrets** in **Settings → Secrets and variables → Actions**:
+   - `TAURI_SIGNING_PRIVATE_KEY`: Contents of `~/.tauri/medical-office.key`.
+   - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: Password entered during `mise run keygen` (omit or leave empty if no password was set).
+
+   During releases, `.github/workflows/release.yml` enables `bundle.createUpdaterArtifacts: true` and uses `tauri-apps/tauri-action@v1` to sign the Universal macOS bundle and publish `latest.json`.
 
 ## Directory Structure
 

@@ -1,5 +1,8 @@
+import { getVersion } from '@tauri-apps/api/app';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
+import { relaunch } from '@tauri-apps/plugin-process';
+import { check, type DownloadEvent, type Update } from '@tauri-apps/plugin-updater';
 import { translateErrorCode, type Locale } from './i18n';
 
 export interface User {
@@ -646,3 +649,39 @@ export const createDocumentScan = (input: CreateDocumentScanInput) =>
   invoke<DocumentScanView>('create_document_scan', { input });
 export const openDocumentScanInViewer = (id: number) =>
   invoke<void>('open_document_scan_in_viewer', { id });
+
+// Auto-Updater & Process
+export type UpdateDownloadEvent = DownloadEvent;
+
+export interface AppUpdate {
+  currentVersion: string;
+  version: string;
+  date?: string;
+  body?: string;
+  downloadAndInstall: (onEvent?: (event: UpdateDownloadEvent) => void) => Promise<void>;
+  close: () => Promise<void>;
+}
+
+function wrapUpdate(update: Update): AppUpdate {
+  return {
+    currentVersion: update.currentVersion,
+    version: update.version,
+    date: update.date,
+    body: update.body,
+    downloadAndInstall: (onEvent) => update.downloadAndInstall(onEvent),
+    close: () => update.close(),
+  };
+}
+
+export async function checkForUpdate(): Promise<AppUpdate | null> {
+  const update = await check();
+  return update ? wrapUpdate(update) : null;
+}
+
+export async function getAppVersion(): Promise<string> {
+  return getVersion();
+}
+
+export async function relaunchApp(): Promise<void> {
+  await relaunch();
+}

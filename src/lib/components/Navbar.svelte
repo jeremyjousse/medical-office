@@ -9,6 +9,7 @@
     Download,
     Users,
     Globe,
+    RefreshCw,
   } from '@lucide/svelte';
   import {
     exportSqliteDb,
@@ -119,6 +120,11 @@
     } catch (err) {
       appState.addFlash('error', parseApiError(err, appState.locale).message);
     }
+  }
+
+  function handleCheckUpdates() {
+    closeMenus();
+    void appState.checkUpdatesManually();
   }
 </script>
 
@@ -330,28 +336,34 @@
       </button>
     </div>
 
-    {#if appState.isInitialized}
-      <div
-        bind:this={settingsDropdownEl}
-        class={`dropdown dropdown-end ${settingsMenuOpen ? 'dropdown-open' : ''}`}
+    <div
+      bind:this={settingsDropdownEl}
+      class={`dropdown dropdown-end ${settingsMenuOpen ? 'dropdown-open' : ''}`}
+    >
+      <button
+        type="button"
+        tabindex="0"
+        class="btn btn-ghost btn-sm relative gap-1"
+        aria-label={appState.tr('navSettings')}
+        aria-expanded={settingsMenuOpen}
+        onclick={() => {
+          mobileMenuOpen = false;
+          settingsMenuOpen = !settingsMenuOpen;
+        }}
       >
-        <button
-          type="button"
-          tabindex="0"
-          class="btn btn-ghost btn-sm gap-1"
-          aria-label={appState.tr('navSettings')}
-          aria-expanded={settingsMenuOpen}
-          onclick={() => {
-            mobileMenuOpen = false;
-            settingsMenuOpen = !settingsMenuOpen;
-          }}
-        >
-          <Settings class="h-4 w-4" />
-          <span class="hidden sm:inline">{appState.tr('navSettings')}</span>
-        </button>
-        <ul
-          class="dropdown-content menu bg-base-100 rounded-box border-base-300 z-50 mt-2 w-64 border p-2 shadow-lg"
-        >
+        <Settings class="h-4 w-4" />
+        <span class="hidden sm:inline">{appState.tr('navSettings')}</span>
+        {#if appState.pendingUpdate}
+          <span
+            class="badge badge-primary badge-xs absolute top-1 right-1 h-2 w-2 p-0"
+            aria-label={appState.tr('updateAvailableBadge')}
+          ></span>
+        {/if}
+      </button>
+      <ul
+        class="dropdown-content menu bg-base-100 rounded-box border-base-300 z-50 mt-2 w-64 border p-2 shadow-lg"
+      >
+        {#if appState.isInitialized}
           <li>
             <a
               href="#/office/edit"
@@ -426,9 +438,22 @@
               </li>
             {/each}
           {/if}
-        </ul>
-      </div>
-    {/if}
+        {/if}
+
+        <li class="menu-title mt-1"><span>{appState.tr('updateTitle')}</span></li>
+        <li>
+          <button type="button" class="justify-between" onclick={handleCheckUpdates}>
+            <span class="flex items-center gap-2">
+              <RefreshCw class="h-4 w-4" />
+              {appState.tr('navCheckUpdates')}
+            </span>
+            {#if appState.pendingUpdate}
+              <span class="badge badge-primary badge-xs">v{appState.pendingUpdate.version}</span>
+            {/if}
+          </button>
+        </li>
+      </ul>
+    </div>
   </div>
 </header>
 

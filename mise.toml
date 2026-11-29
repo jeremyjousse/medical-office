@@ -3,6 +3,9 @@ node = "lts"
 pnpm = "12.24.0"
 cargo-nextest = "latest"
 
+[env]
+_.file = { path = ".env", redact = true }
+
 [tasks.dev]
 description = "Run dev Tauri app"
 run = "pnpm tauri dev"
@@ -98,6 +101,10 @@ run = "pnpm build"
 [tasks.build]
 description = "Build the Tauri application in release mode"
 run = "pnpm tauri build"
+
+[tasks.keygen]
+description = "Generate a Minisign keypair for Tauri updater artifact signing"
+run = 'pnpm tauri signer generate -w "${HOME}/.tauri/medical-office.key"'
 
 [tasks.install]
 description = "Install Medical Office.app to /Applications"

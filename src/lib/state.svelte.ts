@@ -1,14 +1,28 @@
 import {
+  checkForUpdate,
+  getAppVersion,
   getDbStatus,
   listUsers,
   parseApiError,
+  relaunchApp,
+  type AppUpdate,
   type DbStatus,
   type Office,
+  type UpdateDownloadEvent,
   type User,
 } from './api';
 import { t, type Locale, type TranslationKey } from './i18n';
 
 export type FlashType = 'success' | 'error' | 'info' | 'warning';
+
+export type UpdatePhase =
+  | 'idle'
+  | 'checking'
+  | 'up-to-date'
+  | 'available'
+  | 'downloading'
+  | 'ready-to-restart'
+  | 'error';
 
 export interface FlashMessage {
   id: number;
@@ -250,7 +264,16 @@ class AppState {
   paymentFilters = $state<PaymentFiltersState>(defaultPaymentFilters());
   paymentListingFilters = $state<PaymentListingFiltersState>(defaultPaymentListingFilters());
   bankDepositFilters = $state<BankDepositFiltersState>(defaultBankDepositFilters());
+  updateModalOpen = $state<boolean>(false);
+  updatePhase = $state<UpdatePhase>('idle');
+  pendingUpdate = $state<AppUpdate | null>(null);
+  updateCurrentVersion = $state<string | null>(null);
+  updateError = $state<string | null>(null);
+  updateDownloadedBytes = $state<number>(0);
+  updateTotalBytes = $state<number | null>(null);
   private nextFlashId = 1;
+  private silentUpdateCheckPromise: Promise<void> | null = null;
+  private manualUpdateCheckPromise: Promise<void> | null = null;
 
   currentUser = $derived<User | null>(this.dbStatus?.active_user ?? null);
   currentOffice = $derived<Office | null>(this.dbStatus?.office ?? null);
@@ -344,6 +367,117 @@ class AppState {
       this.addFlash('error', parseApiError(err, this.locale).message, 0);
     } finally {
       this.initializing = false;
+    }
+  }
+
+  private async setPendingUpdate(next: AppUpdate | null) {
+    const prev = this.pendingUpdate;
+    this.pendingUpdate = next;
+    if (prev && prev !== next) {
+      await prev.close().catch(() => {});
+    }
+  }
+
+  async checkUpdatesSilently(): Promise<void> {
+    if (this.silentUpdateCheckPromise) {
+      return this.silentUpdateCheckPromise;
+    }
+    this.silentUpdateCheckPromise = (async () => {
+      try {
+        const update = await checkForUpdate();
+        if (update) {
+          await this.setPendingUpdate(update);
+          if (this.updatePhase === 'idle' || this.updatePhase === 'up-to-date') {
+            this.updatePhase = 'available';
+            this.updateModalOpen = true;
+          }
+        }
+      } catch {
+        // Silently ignore network or missing-manifest failures at startup.
+      }
+    })().finally(() => {
+      this.silentUpdateCheckPromise = null;
+    });
+    return this.silentUpdateCheckPromise;
+  }
+
+  async checkUpdatesManually(): Promise<void> {
+    this.updateModalOpen = true;
+    if (this.updatePhase === 'downloading' || this.updatePhase === 'ready-to-restart') {
+      return;
+    }
+    if (this.manualUpdateCheckPromise) {
+      return this.manualUpdateCheckPromise;
+    }
+    this.manualUpdateCheckPromise = (async () => {
+      this.updatePhase = 'checking';
+      this.updateError = null;
+      if (this.silentUpdateCheckPromise) {
+        await this.silentUpdateCheckPromise;
+        if (this.pendingUpdate) {
+          this.updatePhase = 'available';
+          return;
+        }
+      }
+      try {
+        const update = await checkForUpdate();
+        if (update) {
+          await this.setPendingUpdate(update);
+          this.updatePhase = 'available';
+        } else {
+          await this.setPendingUpdate(null);
+          this.updateCurrentVersion = await getAppVersion().catch(() => null);
+          this.updatePhase = 'up-to-date';
+        }
+      } catch (err) {
+        this.updateError = parseApiError(err, this.locale).message;
+        this.updatePhase = 'error';
+      }
+    })().finally(() => {
+      this.manualUpdateCheckPromise = null;
+    });
+    return this.manualUpdateCheckPromise;
+  }
+
+  async installPendingUpdate(): Promise<void> {
+    if (!this.pendingUpdate || this.updatePhase === 'downloading') return;
+    this.updatePhase = 'downloading';
+    this.updateError = null;
+    this.updateDownloadedBytes = 0;
+    this.updateTotalBytes = null;
+    try {
+      await this.pendingUpdate.downloadAndInstall((event: UpdateDownloadEvent) => {
+        if (event.event === 'Started') {
+          this.updateTotalBytes = event.data.contentLength ?? null;
+          this.updateDownloadedBytes = 0;
+        } else if (event.event === 'Progress') {
+          this.updateDownloadedBytes += event.data.chunkLength;
+        } else if (event.event === 'Finished' && this.updateTotalBytes !== null) {
+          this.updateDownloadedBytes = this.updateTotalBytes;
+        }
+      });
+      this.updatePhase = 'ready-to-restart';
+    } catch (err) {
+      this.updateError = parseApiError(err, this.locale).message;
+      this.updatePhase = 'error';
+    }
+  }
+
+  async restartToApplyUpdate(): Promise<void> {
+    try {
+      await relaunchApp();
+    } catch (err) {
+      this.updateError = parseApiError(err, this.locale).message;
+      this.updatePhase = 'error';
+    }
+  }
+
+  closeUpdateModal() {
+    if (this.updatePhase === 'downloading') return;
+    this.updateModalOpen = false;
+    if (this.updatePhase === 'up-to-date' || this.updatePhase === 'error') {
+      this.updatePhase = this.pendingUpdate ? 'available' : 'idle';
+      this.updateError = null;
     }
   }
 }
