@@ -1,3 +1,9 @@
+## [0.3.1](https://github.com/jeremyjousse/medical-office/compare/0.3.0...0.3.1) (2026-11-29)
+
+### Bug Fixes
+
+* **updater:** set Minisign public key in tauri.conf.json ([8082dcb](https://github.com/jeremyjousse/medical-office/commit/8082dcba24c6247d6cfa6aa37d8636dc814e10f9))
+
 # [0.3.0](https://github.com/jeremyjousse/medical-office/compare/0.2.5...0.3.0) (2026-11-29)
 
 ### Features
