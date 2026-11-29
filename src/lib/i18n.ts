@@ -263,6 +263,9 @@ const en = {
   treatmentPaymentType: 'Type',
   treatmentPaymentAmount: 'Amount',
   treatmentAddPayment: 'Add payment',
+  treatmentSendInvoiceMail: 'Send invoice by mail',
+  treatmentSendingInvoiceMail: 'Preparing email...',
+  treatmentInvoiceMailPrepared: 'Invoice email draft opened in Apple Mail.',
 
   // Payments
   paymentsTitle: 'Payments',
@@ -369,6 +372,8 @@ const en = {
   err_invalid_deposit_type: 'Only check deposits are supported.',
   err_no_checks_selected: 'Please select at least one pending check.',
   err_invalid_bank_check: 'One or more selected checks are invalid or already cashed.',
+  err_patient_email_required:
+    'Cannot send invoice by email because this patient does not have a valid email address.',
 } as const;
 
 export type TranslationKey = keyof typeof en;
@@ -637,6 +642,9 @@ const fr: Record<TranslationKey, string> = {
   treatmentPaymentType: 'Type',
   treatmentPaymentAmount: 'Montant',
   treatmentAddPayment: 'Ajouter un paiement',
+  treatmentSendInvoiceMail: 'Envoyer la facture par e-mail',
+  treatmentSendingInvoiceMail: 'Préparation de l’e-mail...',
+  treatmentInvoiceMailPrepared: 'Le brouillon de la facture a été ouvert dans Apple Mail.',
 
   // Payments
   paymentsTitle: 'Paiements',
@@ -745,6 +753,8 @@ const fr: Record<TranslationKey, string> = {
   err_invalid_deposit_type: 'Seules les remises de chèques sont prises en charge.',
   err_no_checks_selected: 'Veuillez sélectionner au moins un chèque en attente.',
   err_invalid_bank_check: 'Un ou plusieurs chèques sélectionnés sont invalides ou déjà encaissés.',
+  err_patient_email_required:
+    'Impossible d’envoyer la facture par e-mail car ce patient ne possède pas d’adresse e-mail valide.',
 };
 
 const dictionaries: Record<Locale, Record<TranslationKey, string>> = { en, fr };

@@ -32,7 +32,8 @@ See `docs/architecture.md` and `docs/database.md` for detailed diagrams and sche
 - `src-tauri/src/menu.rs`: Native macOS menu bar (`App`, `File`, `Edit`, `View`, `Window`), `EN`/`FR` localization, `sync_native_menu` state sync, and `native-menu-action` event dispatch.
 - `src-tauri/src/db.rs`: `AppState` (`SqlitePool` + `active_user_id` behind `RwLock`), SQLite schema validation, empty DB creation/seeding, import/export (`VACUUM INTO`), and `settings.json` persistence in `app_data_dir`.
 - `src-tauri/src/models.rs`: Domain structs, filter/input DTOs, `RailsBool` / `RailsDecimal` SQLx codecs, integer-cents helpers, CSV/titlecase/date helpers.
-- `src-tauri/src/pdf.rs`: A4 PDF 1.4 generator (`Helvetica` + `WinAnsiEncoding`) for bank deposit slips and payment listings.
+- `src-tauri/src/pdf.rs`: A4 PDF 1.4 generator (`Helvetica` + `WinAnsiEncoding`) for bank deposit slips, payment listings, and treatment invoices.
+- `src-tauri/Info.plist`: macOS bundle metadata (`NSAppleEventsUsageDescription` for Apple Mail draft automation).
 - `src-tauri/src/error.rs`: `AppError` (`Validation`, `Blocked`, `NotFound`, `Message`), `ValidationBuilder`, email/URL validators, and `escape_like_pattern`.
 - `src-tauri/src/seed.rs`: `SCHEMA_SQL` and the 251 `COUNTRIES_SEED` rows.
 - `src-tauri/src/commands/*.rs`: Domain command modules (`db_setup`, `office`, `practitioners`, `treatment_types`, `bank_accounts`, `patients`, `treatments`, `payments`, `bank_deposits`, `document_scans`).

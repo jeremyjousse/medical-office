@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { ArrowLeft, Eye, Pencil, Plus, Trash2 } from '@lucide/svelte';
+  import { ArrowLeft, Eye, Mail, Pencil, Plus, Trash2 } from '@lucide/svelte';
   import {
     deletePayment,
     getTreatment,
     parseApiError,
+    sendTreatmentInvoiceMail,
     type MedicalTreatmentDetail,
     type Payment,
   } from '../api';
@@ -24,6 +25,7 @@
   let editingPaymentId = $state<number | undefined>(undefined);
   let deleteTarget = $state<Payment | null>(null);
   let deleting = $state(false);
+  let sendingInvoice = $state(false);
 
   async function refreshDetail(targetId: number) {
     try {
@@ -43,6 +45,7 @@
     paymentModalOpen = false;
     editingPaymentId = undefined;
     deleteTarget = null;
+    sendingInvoice = false;
 
     getTreatment(currentId)
       .then((res) => {
@@ -113,6 +116,19 @@
       deleting = false;
     }
   }
+
+  async function handleSendInvoiceMail() {
+    if (!detail) return;
+    sendingInvoice = true;
+    try {
+      await sendTreatmentInvoiceMail(detail.treatment.id, appState.locale);
+      appState.addFlash('success', appState.tr('treatmentInvoiceMailPrepared'));
+    } catch (err) {
+      appState.addFlash('error', parseApiError(err, appState.locale).message);
+    } finally {
+      sendingInvoice = false;
+    }
+  }
 </script>
 
 <div class="mx-auto max-w-3xl px-4 py-6">
@@ -127,6 +143,21 @@
             <button type="button" class="btn btn-sm btn-primary" onclick={openAddPaymentModal}>
               <Plus class="h-4 w-4" />
               {appState.tr('treatmentAddPayment')}
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm btn-outline"
+              disabled={sendingInvoice}
+              onclick={handleSendInvoiceMail}
+            >
+              {#if sendingInvoice}
+                <span class="loading loading-spinner loading-xs"></span>
+              {:else}
+                <Mail class="h-4 w-4" />
+              {/if}
+              {sendingInvoice
+                ? appState.tr('treatmentSendingInvoiceMail')
+                : appState.tr('treatmentSendInvoiceMail')}
             </button>
             <button
               type="button"

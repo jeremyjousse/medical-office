@@ -7,7 +7,7 @@ Desktop medical practice management application for macOS built with **Tauri v2*
 - **Database Setup & Portability**: Create a fresh SQLite database (with 251 seeded countries), import an existing Rails `database.sqlite3` file, export a clean SQLite backup (`VACUUM INTO`), and switch between practitioner user accounts.
 - **Office & Reference Data**: Configure practice details, practitioners (doctors, physiotherapists, osteopaths, legal guardians), treatment types with default prices, and bank accounts.
 - **Patients & CSV Import**: Full CRUD, autocomplete finder, treatment/scan history, and Google Contacts UTF-16LE/UTF-8 CSV import with deduplication.
-- **Medical Treatments & Payments**: Track treatments (`unpaid` / `paid`), record cash/check/card/transfer payments with automatic status recalculation, and generate printable payment listing PDFs opened in the macOS viewer.
+- **Medical Treatments & Payments**: Track treatments (`unpaid` / `paid`), record cash/check/card/transfer payments with automatic status recalculation, generate printable payment listing PDFs opened in the macOS viewer, and prepare A4 PDF treatment invoices in Apple Mail drafts.
 - **Bank Deposits**: Atomic check and cash deposit creation linking `payment_bank_checks` and `payments` inside SQLite transactions, with printable bank deposit slip PDFs.
 - **Document Scans**: Attach images (`jpg`, `jpeg`, `gif`, `png`) and PDFs to patients with automatic 100×100 aspect-fit thumbnails and macOS Quick Look / Preview integration.
 - **In-App Auto-Updates**: Non-blocking startup update check and manual "Check for Updates..." item in the native macOS app menu with download progress and restart confirmation (`tauri-plugin-updater`).
@@ -114,6 +114,7 @@ medical-office/
 │       └── views/              # Feature views
 ├── src-tauri/                  # Tauri v2 Rust backend
 │   ├── Cargo.toml
+│   ├── Info.plist              # macOS bundle permissions (Apple Mail automation)
 │   ├── tauri.conf.json
 │   ├── capabilities/           # Tauri v2 permissions
 │   ├── src/
@@ -121,7 +122,7 @@ medical-office/
 │   │   ├── menu.rs             # Native macOS menu bar, EN/FR sync & menu action events
 │   │   ├── db.rs               # AppState, SQLite lifecycle, settings persistence
 │   │   ├── models.rs           # Domain structs & Rails SQLite codecs
-│   │   ├── pdf.rs              # A4 PDF 1.4 generator for slips & payment listings
+│   │   ├── pdf.rs              # A4 PDF 1.4 generator for slips, payment listings & invoices
 │   │   ├── error.rs            # Structured validation & domain errors
 │   │   ├── seed.rs             # SQLite schema & 251 seeded countries
 │   │   └── commands/           # Domain IPC command modules

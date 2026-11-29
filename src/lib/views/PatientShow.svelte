@@ -11,6 +11,7 @@
     ExternalLink,
     FileText,
     AlertTriangle,
+    Mail,
   } from '@lucide/svelte';
   import {
     createDocumentScan,
@@ -24,6 +25,7 @@
     parseApiError,
     pickDocumentScanFile,
     scanAssetUrl,
+    sendTreatmentInvoiceMail,
     type DocumentScanView,
     type MedicalTreatmentDetail,
     type MedicalTreatmentType,
@@ -82,6 +84,8 @@
   let detailModalOpen = $state(false);
   let detailLoading = $state(false);
   let detailData = $state<MedicalTreatmentDetail | null>(null);
+  let sendingInvoice = $state(false);
+  let detailMailFeedback = $state<{ type: 'success' | 'error'; message: string } | null>(null);
 
   let locOptions = $derived(locationOptions(appState.locale));
   let statusOptions = $derived(treatmentStatusOptions(appState.locale));
@@ -128,6 +132,8 @@
       filterStatus = null;
       addModalOpen = false;
       detailModalOpen = false;
+      sendingInvoice = false;
+      detailMailFeedback = null;
       scanAddModalOpen = false;
       scanDetailModalOpen = false;
       scanDetailRequestToken += 1;
@@ -186,6 +192,8 @@
     detailModalOpen = true;
     detailLoading = true;
     detailData = null;
+    sendingInvoice = false;
+    detailMailFeedback = null;
     try {
       detailData = await getTreatment(treatmentId);
     } catch (err) {
@@ -193,6 +201,26 @@
       appState.addFlash('error', parseApiError(err, appState.locale).message);
     } finally {
       detailLoading = false;
+    }
+  }
+
+  async function handleSendInvoiceMail() {
+    if (!detailData) return;
+    sendingInvoice = true;
+    detailMailFeedback = null;
+    try {
+      await sendTreatmentInvoiceMail(detailData.treatment.id, appState.locale);
+      detailMailFeedback = {
+        type: 'success',
+        message: appState.tr('treatmentInvoiceMailPrepared'),
+      };
+    } catch (err) {
+      detailMailFeedback = {
+        type: 'error',
+        message: parseApiError(err, appState.locale).message,
+      };
+    } finally {
+      sendingInvoice = false;
     }
   }
 
@@ -760,6 +788,17 @@
       </li>
     </ul>
 
+    {#if detailMailFeedback}
+      <div
+        class={`alert mt-3 text-sm ${
+          detailMailFeedback.type === 'success' ? 'alert-success' : 'alert-error'
+        }`}
+        role="status"
+      >
+        <span>{detailMailFeedback.message}</span>
+      </div>
+    {/if}
+
     {#if detailData.payments.length > 0}
       <div class="mt-4">
         <h4 class="mb-2 text-sm font-semibold">{appState.tr('treatmentPaymentsHeading')}</h4>
@@ -790,6 +829,21 @@
   {#snippet footer()}
     {#if detailData}
       {@const tr = detailData.treatment}
+      <button
+        type="button"
+        class="btn btn-outline btn-sm"
+        disabled={sendingInvoice}
+        onclick={handleSendInvoiceMail}
+      >
+        {#if sendingInvoice}
+          <span class="loading loading-spinner loading-xs"></span>
+        {:else}
+          <Mail class="h-3.5 w-3.5" />
+        {/if}
+        {sendingInvoice
+          ? appState.tr('treatmentSendingInvoiceMail')
+          : appState.tr('treatmentSendInvoiceMail')}
+      </button>
       <button
         type="button"
         class="btn btn-outline btn-sm"

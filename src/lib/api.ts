@@ -611,6 +611,8 @@ export const priceFinder = (medicalTreatmentTypeId: number) =>
   invoke<number | null>('price_finder', { medicalTreatmentTypeId });
 export const listTreatmentTypeOptions = () =>
   invoke<MedicalTreatmentType[]>('list_treatment_type_options');
+export const sendTreatmentInvoiceMail = (id: number, locale: Locale) =>
+  invoke<void>('send_treatment_invoice_mail', { id, locale });
 
 // Payments
 export const listPayments = (filter: PaymentFilter) =>
