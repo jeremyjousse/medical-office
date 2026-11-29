@@ -1,3 +1,9 @@
+# [0.4.0](https://github.com/jeremyjousse/medical-office/compare/0.3.1...0.4.0) (2026-11-29)
+
+### Features
+
+* move update and database actions to native macOS menu ([#49](https://github.com/jeremyjousse/medical-office/issues/49)) ([467688b](https://github.com/jeremyjousse/medical-office/commit/467688bb99e916fea913e50d3e5522780b1363c3))
+
 ## [0.3.1](https://github.com/jeremyjousse/medical-office/compare/0.3.0...0.3.1) (2026-11-29)
 
 ### Bug Fixes

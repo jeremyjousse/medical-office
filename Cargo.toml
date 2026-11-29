@@ -3,7 +3,7 @@ members = ["src-tauri"]
 resolver = "2"
 
 [workspace.package]
-version = "0.3.1"
+version = "0.4.0"
 description = "Medical Office macOS desktop application"
 authors = ["Jérémy Jousse"]
 license = "GPL-2.0-only"
