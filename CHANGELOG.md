@@ -1,3 +1,9 @@
+# [0.5.0](https://github.com/jeremyjousse/medical-office/compare/0.4.0...0.5.0) (2026-11-29)
+
+### Features
+
+* **treatments:** add Apple Mail PDF invoice sending ([7effd18](https://github.com/jeremyjousse/medical-office/commit/7effd18af87b7b2e1ac990657827e7e71b881604)), closes [#48](https://github.com/jeremyjousse/medical-office/issues/48)
+
 # [0.4.0](https://github.com/jeremyjousse/medical-office/compare/0.3.1...0.4.0) (2026-11-29)
 
 ### Features
