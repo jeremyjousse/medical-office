@@ -1,3 +1,9 @@
+## [0.2.5](https://github.com/jeremyjousse/medical-office/compare/0.2.4...0.2.5) (2026-11-29)
+
+### Bug Fixes
+
+* param menu on old macs ([bdd4d93](https://github.com/jeremyjousse/medical-office/commit/bdd4d930d95bbbb0c7e7aa7b20276bcd3d441385))
+
 ## [0.2.4](https://github.com/jeremyjousse/medical-office/compare/0.2.3...0.2.4) (2026-11-29)
 
 ### Bug Fixes
