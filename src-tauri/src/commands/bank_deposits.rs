@@ -137,6 +137,22 @@ pub async fn delete_bank_deposit(id: i64, state: State<'_, AppState>) -> Result<
     delete_bank_deposit_inner(&pool, user.id, id).await
 }
 
+#[tauri::command]
+pub async fn open_bank_deposit_pdf(
+    id: i64,
+    locale: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), AppError> {
+    let (pool, user, office) = state.require_active_context().await?;
+    let detail = get_bank_deposit_inner(&pool, user.id, office, id).await?;
+    let bytes = crate::pdf::build_bank_deposit_pdf(
+        &detail,
+        crate::pdf::PdfLocale::from_opt(locale.as_deref()),
+    );
+    let path = crate::pdf::write_temp_pdf(&format!("bank-deposit-{id}"), &bytes)?;
+    crate::commands::document_scans::open_path_in_macos_viewer(&path)
+}
+
 pub async fn list_bank_deposits_inner(
     pool: &SqlitePool,
     user_id: i64,

@@ -2,6 +2,7 @@ pub mod commands;
 pub mod db;
 pub mod error;
 pub mod models;
+pub mod pdf;
 pub mod seed;
 
 use db::AppState;
@@ -66,6 +67,7 @@ pub fn run() {
             commands::treatments::list_treatment_type_options,
             commands::payments::list_payments,
             commands::payments::list_payment_listing,
+            commands::payments::open_payment_listing_pdf,
             commands::payments::get_payment,
             commands::payments::create_payment,
             commands::payments::update_payment,
@@ -73,6 +75,7 @@ pub fn run() {
             commands::payments::list_treatment_options_for_payment,
             commands::bank_deposits::list_bank_deposits,
             commands::bank_deposits::get_bank_deposit,
+            commands::bank_deposits::open_bank_deposit_pdf,
             commands::bank_deposits::list_pending_bank_checks,
             commands::bank_deposits::list_bank_account_options,
             commands::bank_deposits::create_bank_deposit,

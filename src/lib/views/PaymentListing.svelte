@@ -3,6 +3,7 @@
   import { ArrowLeft, Printer, Search, RotateCcw } from '@lucide/svelte';
   import {
     listPaymentListing,
+    openPaymentListingPdf,
     parseApiError,
     type PaymentListingResult,
     type PaymentView,
@@ -12,6 +13,7 @@
 
   let listing = $state<PaymentListingResult | null>(null);
   let loading = $state(false);
+  let printing = $state(false);
 
   let typeOptions = $derived(paymentTypeOptions(appState.locale));
 
@@ -49,6 +51,25 @@
     loadListing();
   }
 
+  async function handlePrint() {
+    printing = true;
+    try {
+      const f = appState.paymentListingFilters;
+      await openPaymentListingPdf(
+        {
+          paid_at_gteq: f.paid_at_gteq || undefined,
+          paid_at_lteq: f.paid_at_lteq || undefined,
+          payment_type: f.payment_type,
+        },
+        appState.locale,
+      );
+    } catch (err) {
+      appState.addFlash('error', parseApiError(err, appState.locale).message);
+    } finally {
+      printing = false;
+    }
+  }
+
   function formatTreatmentLabel(p: PaymentView): string {
     const name = [p.patient_last_name, p.patient_first_name].filter(Boolean).join(' ').trim();
     const tInfo = [p.treatment_type_name, p.treatment_date ? p.treatment_date.slice(0, 10) : '']
@@ -75,8 +96,17 @@
             <ArrowLeft class="h-4 w-4" />
             {appState.tr('back')}
           </button>
-          <button type="button" class="btn btn-primary btn-sm" onclick={() => window.print()}>
-            <Printer class="h-4 w-4" />
+          <button
+            type="button"
+            class="btn btn-primary btn-sm"
+            disabled={printing}
+            onclick={handlePrint}
+          >
+            {#if printing}
+              <span class="loading loading-spinner loading-xs"></span>
+            {:else}
+              <Printer class="h-4 w-4" />
+            {/if}
             {appState.tr('print')}
           </button>
         </div>

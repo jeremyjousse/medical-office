@@ -35,6 +35,7 @@ use medical_office_lib::commands::treatments::{
     TreatmentFilter,
 };
 use medical_office_lib::db::AppState;
+use medical_office_lib::pdf::{build_bank_deposit_pdf, build_payment_listing_pdf, PdfLocale};
 use medical_office_lib::seed::{COUNTRIES_SEED, SCHEMA_SQL};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::Row;
@@ -483,6 +484,10 @@ async fn e2e_rails_sqlite_import_full_crud_and_zero_schema_drift() {
         .await
         .unwrap();
     assert_eq!(listing.grand_total_amount, 60.0);
+    let listing_pdf =
+        build_payment_listing_pdf(&listing, &PaymentListingFilter::default(), PdfLocale::Fr);
+    assert!(listing_pdf.starts_with(b"%PDF-1.4\n"));
+    assert!(listing_pdf.ends_with(b"%%EOF\n"));
 
     // Bank deposit
     let pending = list_pending_bank_checks_inner(&pool, user.id, "2026-04-02")
@@ -502,6 +507,9 @@ async fn e2e_rails_sqlite_import_full_crud_and_zero_schema_drift() {
     .await
     .unwrap();
     assert_eq!(deposit_detail.deposit.number, Some(42));
+    let deposit_pdf = build_bank_deposit_pdf(&deposit_detail, PdfLocale::Fr);
+    assert!(deposit_pdf.starts_with(b"%PDF-1.4\n"));
+    assert!(deposit_pdf.ends_with(b"%%EOF\n"));
     assert_eq!(
         get_bank_deposit_inner(&pool, user.id, updated_office, deposit_detail.deposit.id)
             .await
