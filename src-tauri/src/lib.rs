@@ -77,6 +77,7 @@ pub fn run() {
             commands::treatments::delete_treatment,
             commands::treatments::price_finder,
             commands::treatments::list_treatment_type_options,
+            commands::treatments::send_treatment_invoice_mail,
             commands::payments::list_payments,
             commands::payments::list_payment_listing,
             commands::payments::open_payment_listing_pdf,

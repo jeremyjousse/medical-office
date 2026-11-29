@@ -1,9 +1,13 @@
 use crate::commands::bank_deposits::BankDepositDetail;
+use crate::commands::patients::PatientView;
 use crate::commands::payments::{
     PaymentListingFilter, PaymentListingResult, PaymentTypeTotal, PaymentView,
 };
+use crate::commands::treatments::MedicalTreatmentView;
 use crate::error::AppError;
-use crate::models::{normalize_rails_date, parse_rails_date};
+use crate::models::{
+    from_cents, normalize_rails_date, parse_rails_date, to_cents, Office, Payment,
+};
 use chrono::Datelike;
 use std::fmt::Write as _;
 use std::fs;
@@ -1283,6 +1287,603 @@ pub fn build_payment_listing_pdf(
     pdf.finish(title)
 }
 
+#[derive(Debug, Clone)]
+pub struct TreatmentInvoiceData {
+    pub office: Office,
+    pub patient: PatientView,
+    pub treatment: MedicalTreatmentView,
+    pub payments: Vec<Payment>,
+}
+
+fn treatment_location_label(location_id: Option<i64>, locale: PdfLocale) -> &'static str {
+    match (locale, location_id) {
+        (PdfLocale::Fr, Some(1)) => "Cabinet",
+        (PdfLocale::Fr, Some(2)) => "Domicile",
+        (PdfLocale::En, Some(1)) => "Office",
+        (PdfLocale::En, Some(2)) => "Home",
+        _ => "—",
+    }
+}
+
+#[derive(Clone, Copy)]
+struct WrappedTextStyle {
+    font_size: f64,
+    bold: bool,
+    rgb: (f64, f64, f64),
+    line_height: f64,
+}
+
+fn draw_wrapped_block(
+    pdf: &mut PdfBuilder,
+    x: f64,
+    start_y: f64,
+    max_width: f64,
+    text: &str,
+    style: WrappedTextStyle,
+) -> f64 {
+    let mut y = start_y;
+    for line in wrap_text(text, max_width, style.font_size, style.bold) {
+        pdf.draw_text(x, y, &line, style.font_size, style.bold, style.rgb);
+        y += style.line_height;
+    }
+    y
+}
+
+pub fn build_treatment_invoice_pdf(data: &TreatmentInvoiceData, locale: PdfLocale) -> Vec<u8> {
+    let mut pdf = PdfBuilder::new();
+    let off = &data.office;
+    let pat = &data.patient;
+    let tr = &data.treatment;
+
+    let title = match locale {
+        PdfLocale::Fr => "Facture",
+        PdfLocale::En => "Invoice",
+    };
+
+    pdf.draw_text(
+        MARGIN_X,
+        pdf.cursor_y + 14.0,
+        title,
+        18.0,
+        true,
+        (0.10, 0.12, 0.16),
+    );
+
+    let ref_label = match locale {
+        PdfLocale::Fr => format!("N° {}", tr.id),
+        PdfLocale::En => format!("No. {}", tr.id),
+    };
+    pdf.draw_text_right(
+        MARGIN_X + CONTENT_WIDTH,
+        pdf.cursor_y + 11.0,
+        &ref_label,
+        10.5,
+        true,
+        (0.15, 0.18, 0.22),
+    );
+    let date_formatted = format_slip_date(tr.date.as_deref(), locale);
+    if !date_formatted.is_empty() {
+        pdf.draw_text_right(
+            MARGIN_X + CONTENT_WIDTH,
+            pdf.cursor_y + 24.0,
+            &date_formatted,
+            9.5,
+            false,
+            (0.40, 0.44, 0.50),
+        );
+    }
+
+    pdf.cursor_y += 30.0;
+    pdf.draw_line(
+        MARGIN_X,
+        pdf.cursor_y,
+        PAGE_WIDTH - MARGIN_X,
+        pdf.cursor_y,
+        0.75,
+        (0.82, 0.85, 0.89),
+    );
+    pdf.cursor_y += 18.0;
+
+    // Two-column header: Office (left) & Patient (right)
+    let col_gap = 25.0;
+    let left_w = 245.0;
+    let right_x = MARGIN_X + left_w + col_gap;
+    let right_w = CONTENT_WIDTH - left_w - col_gap;
+
+    let heading_style = WrappedTextStyle {
+        font_size: 10.5,
+        bold: true,
+        rgb: (0.10, 0.12, 0.16),
+        line_height: 13.5,
+    };
+    let body_style = WrappedTextStyle {
+        font_size: 9.5,
+        bold: false,
+        rgb: (0.20, 0.23, 0.28),
+        line_height: 12.5,
+    };
+    let muted_style = WrappedTextStyle {
+        font_size: 9.5,
+        bold: false,
+        rgb: (0.35, 0.39, 0.45),
+        line_height: 12.5,
+    };
+
+    let mut left_y = pdf.cursor_y + 10.0;
+    if let Some(name) = off.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        left_y = draw_wrapped_block(&mut pdf, MARGIN_X, left_y, left_w, name, heading_style);
+    }
+    if let Some(addr) = off
+        .address
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        left_y = draw_wrapped_block(&mut pdf, MARGIN_X, left_y, left_w, addr, body_style);
+    }
+    let office_city_line = [
+        off.postal_code.as_deref().unwrap_or("").trim(),
+        off.city.as_deref().unwrap_or("").trim(),
+    ]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ");
+    if !office_city_line.is_empty() {
+        left_y = draw_wrapped_block(
+            &mut pdf,
+            MARGIN_X,
+            left_y,
+            left_w,
+            &office_city_line,
+            body_style,
+        );
+    }
+    if let Some(phone) = off
+        .phone
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let phone_line = match locale {
+            PdfLocale::Fr => format!("Tél. : {phone}"),
+            PdfLocale::En => format!("Phone: {phone}"),
+        };
+        left_y = draw_wrapped_block(&mut pdf, MARGIN_X, left_y, left_w, &phone_line, body_style);
+    }
+    if let Some(email) = off
+        .email
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        left_y = draw_wrapped_block(&mut pdf, MARGIN_X, left_y, left_w, email, body_style);
+    }
+    if let Some(website) = off
+        .website
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        left_y = draw_wrapped_block(&mut pdf, MARGIN_X, left_y, left_w, website, body_style);
+    }
+
+    let mut right_y = pdf.cursor_y + 10.0;
+    let bill_to_label = match locale {
+        PdfLocale::Fr => "Patient",
+        PdfLocale::En => "Bill to",
+    };
+    pdf.draw_text(
+        right_x,
+        right_y,
+        bill_to_label,
+        8.5,
+        true,
+        (0.45, 0.48, 0.54),
+    );
+    right_y += 13.0;
+
+    let patient_name = [
+        pat.first_name.as_deref().unwrap_or("").trim(),
+        pat.last_name.as_deref().unwrap_or("").trim(),
+    ]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ");
+    if !patient_name.is_empty() {
+        right_y = draw_wrapped_block(
+            &mut pdf,
+            right_x,
+            right_y,
+            right_w,
+            &patient_name,
+            heading_style,
+        );
+    }
+    if let Some(addr) = pat
+        .address
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        right_y = draw_wrapped_block(&mut pdf, right_x, right_y, right_w, addr, body_style);
+    }
+    let patient_city_line = [
+        pat.postal_code.as_deref().unwrap_or("").trim(),
+        pat.city.as_deref().unwrap_or("").trim(),
+    ]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ");
+    if !patient_city_line.is_empty() {
+        right_y = draw_wrapped_block(
+            &mut pdf,
+            right_x,
+            right_y,
+            right_w,
+            &patient_city_line,
+            body_style,
+        );
+    }
+    if let Some(country) = pat
+        .country_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        right_y = draw_wrapped_block(&mut pdf, right_x, right_y, right_w, country, body_style);
+    }
+    if let Some(email) = pat
+        .email
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        right_y = draw_wrapped_block(&mut pdf, right_x, right_y, right_w, email, muted_style);
+    }
+
+    pdf.cursor_y = left_y.max(right_y) + 18.0;
+
+    // Treatment details table
+    let tr_col_widths = [235.0, 90.0, 95.0, CONTENT_WIDTH - 420.0];
+    let tr_col_x = [
+        MARGIN_X,
+        MARGIN_X + tr_col_widths[0],
+        MARGIN_X + tr_col_widths[0] + tr_col_widths[1],
+        MARGIN_X + CONTENT_WIDTH,
+    ];
+    let tr_headers = match locale {
+        PdfLocale::Fr => ["Soin médical", "Date", "Lieu", "Tarif"],
+        PdfLocale::En => ["Medical treatment", "Date", "Location", "Price"],
+    };
+
+    let h = 22.0;
+    pdf.draw_table_header_band(h);
+    let header_y = pdf.cursor_y + 14.5;
+    pdf.draw_text(
+        tr_col_x[0] + 5.0,
+        header_y,
+        tr_headers[0],
+        8.5,
+        true,
+        (0.18, 0.21, 0.26),
+    );
+    pdf.draw_text(
+        tr_col_x[1] + 5.0,
+        header_y,
+        tr_headers[1],
+        8.5,
+        true,
+        (0.18, 0.21, 0.26),
+    );
+    pdf.draw_text(
+        tr_col_x[2] + 5.0,
+        header_y,
+        tr_headers[2],
+        8.5,
+        true,
+        (0.18, 0.21, 0.26),
+    );
+    pdf.draw_text_right(
+        tr_col_x[3] - 5.0,
+        header_y,
+        tr_headers[3],
+        8.5,
+        true,
+        (0.18, 0.21, 0.26),
+    );
+    pdf.cursor_y += h;
+
+    let type_name = tr
+        .treatment_type_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("—");
+    let tr_date = if date_formatted.is_empty() {
+        "—"
+    } else {
+        date_formatted.as_str()
+    };
+    let tr_loc = treatment_location_label(tr.location_id, locale);
+    let tr_price = format_eur(tr.price.map(|p| p.0));
+
+    let type_lines = wrap_text(type_name, tr_col_widths[0] - 10.0, 9.5, false);
+    let tr_row_h = (type_lines.len().max(1) as f64) * 12.5 + 10.0;
+    let base_y = pdf.cursor_y + 13.5;
+
+    for (i, line) in type_lines.iter().enumerate() {
+        pdf.draw_text(
+            tr_col_x[0] + 5.0,
+            base_y + (i as f64) * 12.5,
+            line,
+            9.5,
+            false,
+            (0.15, 0.18, 0.22),
+        );
+    }
+    pdf.draw_text(
+        tr_col_x[1] + 5.0,
+        base_y,
+        tr_date,
+        9.5,
+        false,
+        (0.15, 0.18, 0.22),
+    );
+    pdf.draw_text(
+        tr_col_x[2] + 5.0,
+        base_y,
+        tr_loc,
+        9.5,
+        false,
+        (0.15, 0.18, 0.22),
+    );
+    pdf.draw_text_right(
+        tr_col_x[3] - 5.0,
+        base_y,
+        &tr_price,
+        9.5,
+        true,
+        (0.15, 0.18, 0.22),
+    );
+    pdf.cursor_y += tr_row_h;
+    pdf.draw_line(
+        MARGIN_X,
+        pdf.cursor_y,
+        MARGIN_X + CONTENT_WIDTH,
+        pdf.cursor_y,
+        0.5,
+        (0.84, 0.87, 0.90),
+    );
+    pdf.cursor_y += 14.0;
+
+    let status_text = match (locale, tr.status == Some(1)) {
+        (PdfLocale::Fr, true) => "Statut : Payé",
+        (PdfLocale::Fr, false) => "Statut : Impayé",
+        (PdfLocale::En, true) => "Status: Paid",
+        (PdfLocale::En, false) => "Status: Unpaid",
+    };
+    let status_rgb = if tr.status == Some(1) {
+        (0.12, 0.45, 0.25)
+    } else {
+        (0.68, 0.36, 0.06)
+    };
+    pdf.draw_text(MARGIN_X, pdf.cursor_y, status_text, 9.5, true, status_rgb);
+    pdf.cursor_y += 22.0;
+
+    // Recorded payments section
+    let payments_heading = match locale {
+        PdfLocale::Fr => "Paiements enregistrés",
+        PdfLocale::En => "Recorded payments",
+    };
+    pdf.ensure_space(40.0, &mut |_| {});
+    pdf.draw_text(
+        MARGIN_X,
+        pdf.cursor_y,
+        payments_heading,
+        10.5,
+        true,
+        (0.10, 0.12, 0.16),
+    );
+    pdf.cursor_y += 10.0;
+
+    if data.payments.is_empty() {
+        let empty_msg = match locale {
+            PdfLocale::Fr => "Aucun paiement enregistré.",
+            PdfLocale::En => "No payments recorded.",
+        };
+        pdf.draw_text(
+            MARGIN_X,
+            pdf.cursor_y + 12.0,
+            empty_msg,
+            9.0,
+            false,
+            (0.45, 0.48, 0.52),
+        );
+        pdf.cursor_y += 24.0;
+    } else {
+        let pay_col_widths = [140.0, 255.0, CONTENT_WIDTH - 395.0];
+        let pay_col_x = [
+            MARGIN_X,
+            MARGIN_X + pay_col_widths[0],
+            MARGIN_X + CONTENT_WIDTH,
+        ];
+        let pay_headers = match locale {
+            PdfLocale::Fr => ["Payé le", "Mode de paiement", "Montant"],
+            PdfLocale::En => ["Paid at", "Payment method", "Amount"],
+        };
+
+        let draw_pay_header = |b: &mut PdfBuilder| {
+            let hdr_h = 22.0;
+            b.draw_table_header_band(hdr_h);
+            let ty = b.cursor_y + 14.5;
+            b.draw_text(
+                pay_col_x[0] + 5.0,
+                ty,
+                pay_headers[0],
+                8.5,
+                true,
+                (0.18, 0.21, 0.26),
+            );
+            b.draw_text(
+                pay_col_x[1] + 5.0,
+                ty,
+                pay_headers[1],
+                8.5,
+                true,
+                (0.18, 0.21, 0.26),
+            );
+            b.draw_text_right(
+                pay_col_x[2] - 5.0,
+                ty,
+                pay_headers[2],
+                8.5,
+                true,
+                (0.18, 0.21, 0.26),
+            );
+            b.cursor_y += hdr_h;
+        };
+
+        draw_pay_header(&mut pdf);
+
+        for pay in &data.payments {
+            let row_h = 20.0;
+            pdf.ensure_space(row_h, &mut |b| draw_pay_header(b));
+            let row_y = pdf.cursor_y + 13.5;
+
+            let paid_at = format_slip_date(pay.paid_at.as_deref(), locale);
+            let paid_str = if paid_at.is_empty() {
+                "—"
+            } else {
+                paid_at.as_str()
+            };
+            let ptype = payment_type_label(pay.payment_type, locale);
+            let amount = format_eur(pay.amount.map(|a| a.0));
+
+            pdf.draw_text(
+                pay_col_x[0] + 5.0,
+                row_y,
+                paid_str,
+                9.0,
+                false,
+                (0.15, 0.18, 0.22),
+            );
+            pdf.draw_text(
+                pay_col_x[1] + 5.0,
+                row_y,
+                ptype,
+                9.0,
+                false,
+                (0.15, 0.18, 0.22),
+            );
+            pdf.draw_text_right(
+                pay_col_x[2] - 5.0,
+                row_y,
+                &amount,
+                9.0,
+                false,
+                (0.15, 0.18, 0.22),
+            );
+
+            pdf.cursor_y += row_h;
+            pdf.draw_line(
+                MARGIN_X,
+                pdf.cursor_y,
+                MARGIN_X + CONTENT_WIDTH,
+                pdf.cursor_y,
+                0.35,
+                (0.90, 0.92, 0.94),
+            );
+        }
+        pdf.cursor_y += 16.0;
+    }
+
+    // Totals summary box (right-aligned)
+    let price_cents = tr.price.map(|p| to_cents(p.0)).unwrap_or(0);
+    let paid_cents: i64 = data
+        .payments
+        .iter()
+        .filter_map(|p| p.amount.map(|a| to_cents(a.0)))
+        .sum();
+    let remaining_cents = price_cents - paid_cents;
+
+    let box_w = 240.0;
+    let box_x = MARGIN_X + CONTENT_WIDTH - box_w;
+    let box_h = 68.0;
+    pdf.ensure_space(box_h + 10.0, &mut |_| {});
+
+    pdf.fill_rect(box_x, pdf.cursor_y, box_w, box_h, (0.955, 0.963, 0.975));
+    pdf.draw_line(
+        box_x,
+        pdf.cursor_y,
+        box_x + box_w,
+        pdf.cursor_y,
+        0.5,
+        (0.84, 0.87, 0.90),
+    );
+
+    let (lbl_total, lbl_paid, lbl_balance) = match locale {
+        PdfLocale::Fr => ("Total soin", "Total payé", "Reste à payer"),
+        PdfLocale::En => ("Treatment total", "Total paid", "Balance due"),
+    };
+
+    let y1 = pdf.cursor_y + 17.0;
+    pdf.draw_text(box_x + 10.0, y1, lbl_total, 9.5, false, (0.20, 0.23, 0.28));
+    pdf.draw_text_right(
+        box_x + box_w - 10.0,
+        y1,
+        &format_eur(Some(from_cents(price_cents))),
+        9.5,
+        false,
+        (0.15, 0.18, 0.22),
+    );
+
+    let y2 = y1 + 17.0;
+    pdf.draw_text(box_x + 10.0, y2, lbl_paid, 9.5, false, (0.20, 0.23, 0.28));
+    pdf.draw_text_right(
+        box_x + box_w - 10.0,
+        y2,
+        &format_eur(Some(from_cents(paid_cents))),
+        9.5,
+        false,
+        (0.15, 0.18, 0.22),
+    );
+
+    let sep_y = y2 + 7.0;
+    pdf.draw_line(
+        box_x + 8.0,
+        sep_y,
+        box_x + box_w - 8.0,
+        sep_y,
+        0.6,
+        (0.76, 0.80, 0.85),
+    );
+
+    let y3 = sep_y + 16.0;
+    pdf.draw_text(
+        box_x + 10.0,
+        y3,
+        lbl_balance,
+        10.5,
+        true,
+        (0.08, 0.10, 0.14),
+    );
+    pdf.draw_text_right(
+        box_x + box_w - 10.0,
+        y3,
+        &format_eur(Some(from_cents(remaining_cents))),
+        10.5,
+        true,
+        (0.08, 0.10, 0.14),
+    );
+
+    pdf.cursor_y += box_h;
+
+    pdf.finish(title)
+}
+
 pub fn write_temp_pdf(prefix: &str, bytes: &[u8]) -> Result<PathBuf, AppError> {
     let dir = std::env::temp_dir().join("medical-office");
     fs::create_dir_all(&dir)
@@ -1480,5 +2081,123 @@ mod tests {
         assert!(!text.contains("/Count 1\n"));
         assert!(text.contains(&encode_hex_inner("Listing des paiements")));
         assert!(text.contains(&encode_hex_inner("3\u{00A0}250,00\u{00A0}€")));
+    }
+
+    #[test]
+    fn treatment_invoice_pdf_renders_office_patient_treatment_payments_and_balance() {
+        use crate::models::RailsBool;
+
+        let data = TreatmentInvoiceData {
+            office: Office {
+                id: 1,
+                name: Some("Cabinet Podologie Étoile".to_string()),
+                address: Some("12 Avenue Victor Hugo".to_string()),
+                city: Some("Lyon".to_string()),
+                postal_code: Some("69002".to_string()),
+                country_id: Some(75),
+                phone: Some("04 72 00 11 22".to_string()),
+                website: Some("https://cabinet-etoile.fr".to_string()),
+                email: Some("contact@cabinet-etoile.fr".to_string()),
+                created_at: None,
+                updated_at: None,
+            },
+            patient: PatientView {
+                id: 9,
+                first_name: Some("Élodie".to_string()),
+                last_name: Some("Dupont".to_string()),
+                birthdate: None,
+                profession: None,
+                phone: None,
+                mobile_phone: None,
+                email: Some("elodie@example.fr".to_string()),
+                address: Some("5 Rue de la République".to_string()),
+                postal_code: Some("69001".to_string()),
+                city: Some("Lyon".to_string()),
+                country_id: Some(75),
+                country_name: Some("France".to_string()),
+                national_insurance_number: None,
+                family_doctor_id: None,
+                family_doctor_label: None,
+                physical_therapists_id: None,
+                physical_therapists_label: None,
+                osteopath_id: None,
+                osteopath_label: None,
+                legal_guardian_id: None,
+                note: None,
+                diabetic: Some(RailsBool(false)),
+                universal_healthcare_coverage: Some(RailsBool(false)),
+                long_duration_disease: Some(RailsBool(false)),
+                diabete_network_id: None,
+                user_id: Some(1),
+                created_at: None,
+                updated_at: None,
+                treatments_count: 1,
+            },
+            treatment: MedicalTreatmentView {
+                id: 42,
+                user_id: Some(1),
+                patient_id: Some(9),
+                patient_first_name: Some("Élodie".to_string()),
+                patient_last_name: Some("Dupont".to_string()),
+                patient_city: Some("Lyon".to_string()),
+                date: Some("2026-03-10".to_string()),
+                location_id: Some(1),
+                medical_treatment_type_id: Some(3),
+                treatment_type_name: Some("Semelles orthopédiques".to_string()),
+                treatment_type_price: Some(RailsDecimal(140.0)),
+                price: Some(RailsDecimal(140.0)),
+                note: None,
+                status: Some(0),
+                payments_count: 1,
+                payments_total: RailsDecimal(50.0),
+                created_at: None,
+                updated_at: None,
+            },
+            payments: vec![Payment {
+                id: 7,
+                medical_treatment_id: Some(42),
+                paid_at: Some("2026-03-10 00:00:00".to_string()),
+                payment_type: Some(1),
+                amount: Some(RailsDecimal(50.0)),
+                user_id: Some(1),
+                bank_deposit_id: None,
+                created_at: None,
+                updated_at: None,
+            }],
+        };
+
+        let fr_bytes = build_treatment_invoice_pdf(&data, PdfLocale::Fr);
+        let fr_text = String::from_utf8_lossy(&fr_bytes);
+        assert!(fr_text.starts_with("%PDF-1.4\n"));
+        assert!(fr_text.ends_with("%%EOF\n"));
+        assert!(fr_text.contains(&encode_hex_inner("Facture")));
+        assert!(fr_text.contains(&encode_hex_inner("Cabinet Podologie Étoile")));
+        assert!(fr_text.contains(&encode_hex_inner("12 Avenue Victor Hugo")));
+        assert!(fr_text.contains(&encode_hex_inner("69002 Lyon")));
+        assert!(fr_text.contains(&encode_hex_inner("Tél. : 04 72 00 11 22")));
+        assert!(fr_text.contains(&encode_hex_inner("contact@cabinet-etoile.fr")));
+        assert!(fr_text.contains(&encode_hex_inner("https://cabinet-etoile.fr")));
+        assert!(fr_text.contains(&encode_hex_inner("Élodie Dupont")));
+        assert!(fr_text.contains(&encode_hex_inner("5 Rue de la République")));
+        assert!(fr_text.contains(&encode_hex_inner("69001 Lyon")));
+        assert!(fr_text.contains(&encode_hex_inner("Semelles orthopédiques")));
+        assert!(fr_text.contains(&encode_hex_inner("Cabinet")));
+        assert!(fr_text.contains(&encode_hex_inner("Statut : Impayé")));
+        assert!(fr_text.contains(&encode_hex_inner("Chèque")));
+        assert!(fr_text.contains(&encode_hex_inner("140,00\u{00A0}€")));
+        assert!(fr_text.contains(&encode_hex_inner("50,00\u{00A0}€")));
+        assert!(fr_text.contains(&encode_hex_inner("90,00\u{00A0}€")));
+
+        let mut paid_data = data;
+        paid_data.treatment.status = Some(1);
+        paid_data.treatment.location_id = Some(2);
+        paid_data.payments = vec![];
+        let en_bytes = build_treatment_invoice_pdf(&paid_data, PdfLocale::En);
+        let en_text = String::from_utf8_lossy(&en_bytes);
+        assert!(en_text.starts_with("%PDF-1.4\n"));
+        assert!(en_text.contains(&encode_hex_inner("Invoice")));
+        assert!(en_text.contains(&encode_hex_inner("Home")));
+        assert!(en_text.contains(&encode_hex_inner("Status: Paid")));
+        assert!(en_text.contains(&encode_hex_inner("No payments recorded.")));
     }
 }

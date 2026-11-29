@@ -1,12 +1,17 @@
+use crate::commands::patients::get_patient_inner;
 use crate::commands::treatment_types::get_treatment_type_inner;
 use crate::db::AppState;
-use crate::error::{AppError, ValidationBuilder};
+use crate::error::{is_valid_email, AppError, ValidationBuilder};
 use crate::models::{
     from_cents, normalize_listing_pagination, normalize_rails_date, now_rails_timestamp, to_cents,
-    MedicalTreatmentType, PaginatedResult, Payment, RailsDecimal,
+    MedicalTreatmentType, Office, PaginatedResult, Payment, RailsDecimal,
+};
+use crate::pdf::{
+    build_treatment_invoice_pdf, format_slip_date, write_temp_pdf, PdfLocale, TreatmentInvoiceData,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+use std::path::Path;
 use tauri::State;
 
 pub const DEFAULT_TREATMENTS_PER_PAGE: i64 = 10;
@@ -150,6 +155,28 @@ pub async fn list_treatment_type_options(
 ) -> Result<Vec<MedicalTreatmentType>, AppError> {
     let (pool, user, _) = state.require_active_context().await?;
     list_treatment_type_options_inner(&pool, user.id).await
+}
+
+#[tauri::command]
+pub async fn send_treatment_invoice_mail(
+    id: i64,
+    locale: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), AppError> {
+    let (pool, user, office) = state.require_active_context().await?;
+    let pdf_locale = PdfLocale::from_opt(locale.as_deref());
+    let prepared = prepare_treatment_invoice_inner(&pool, user.id, office, id, pdf_locale).await?;
+    let path = write_temp_pdf(&format!("treatment-invoice-{id}"), &prepared.pdf_bytes)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        open_apple_mail_draft(
+            &prepared.recipient_email,
+            &prepared.subject,
+            &prepared.body,
+            &path,
+        )
+    })
+    .await
+    .map_err(|e| AppError::message(format!("Failed to launch Apple Mail task: {e}")))?
 }
 
 pub async fn list_treatments_inner(
@@ -563,6 +590,178 @@ pub async fn delete_treatment_inner(
     Ok(())
 }
 
+#[derive(Debug, Clone)]
+pub struct PreparedTreatmentInvoice {
+    pub recipient_email: String,
+    pub subject: String,
+    pub body: String,
+    pub pdf_bytes: Vec<u8>,
+}
+
+pub async fn prepare_treatment_invoice_inner(
+    pool: &SqlitePool,
+    user_id: i64,
+    office: Office,
+    id: i64,
+    locale: PdfLocale,
+) -> Result<PreparedTreatmentInvoice, AppError> {
+    let detail = get_treatment_detail_inner(pool, user_id, id).await?;
+    let patient_id = detail
+        .treatment
+        .patient_id
+        .ok_or_else(|| AppError::not_found("Patient for medical treatment not found."))?;
+    let patient = get_patient_inner(pool, user_id, patient_id).await?;
+
+    let recipient_email = patient
+        .email
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    if recipient_email.is_empty() || !is_valid_email(&recipient_email) {
+        return Err(AppError::blocked(
+            "patient_email_required",
+            "Cannot send invoice because the patient does not have a valid email address.",
+        ));
+    }
+
+    let patient_name = [
+        patient.first_name.as_deref().unwrap_or("").trim(),
+        patient.last_name.as_deref().unwrap_or("").trim(),
+    ]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join(" ");
+
+    let treatment_name = detail
+        .treatment
+        .treatment_type_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(match locale {
+            PdfLocale::Fr => "Soin médical",
+            PdfLocale::En => "Medical treatment",
+        });
+
+    let formatted_date = format_slip_date(detail.treatment.date.as_deref(), locale);
+    let subject = match (locale, formatted_date.is_empty()) {
+        (PdfLocale::Fr, true) => format!("Facture n° {id} — {treatment_name}"),
+        (PdfLocale::Fr, false) => format!("Facture n° {id} — {treatment_name} ({formatted_date})"),
+        (PdfLocale::En, true) => format!("Invoice #{id} — {treatment_name}"),
+        (PdfLocale::En, false) => format!("Invoice #{id} — {treatment_name} ({formatted_date})"),
+    };
+
+    let greeting = match (locale, patient_name.is_empty()) {
+        (PdfLocale::Fr, true) => "Bonjour,".to_string(),
+        (PdfLocale::Fr, false) => format!("Bonjour {patient_name},"),
+        (PdfLocale::En, true) => "Hello,".to_string(),
+        (PdfLocale::En, false) => format!("Hello {patient_name},"),
+    };
+
+    let intro = match (locale, formatted_date.is_empty()) {
+        (PdfLocale::Fr, true) => format!(
+            "Veuillez trouver ci-joint la facture correspondant à votre soin médical ({treatment_name})."
+        ),
+        (PdfLocale::Fr, false) => format!(
+            "Veuillez trouver ci-joint la facture correspondant à votre soin médical ({treatment_name}) du {formatted_date}."
+        ),
+        (PdfLocale::En, true) => format!(
+            "Please find attached the invoice for your medical treatment ({treatment_name})."
+        ),
+        (PdfLocale::En, false) => format!(
+            "Please find attached the invoice for your medical treatment ({treatment_name}) on {formatted_date}."
+        ),
+    };
+
+    let office_name = office.name.as_deref().map(str::trim).unwrap_or("");
+    let closing = match (locale, office_name.is_empty()) {
+        (PdfLocale::Fr, true) => "Cordialement,".to_string(),
+        (PdfLocale::Fr, false) => format!("Cordialement,\n{office_name}"),
+        (PdfLocale::En, true) => "Best regards,".to_string(),
+        (PdfLocale::En, false) => format!("Best regards,\n{office_name}"),
+    };
+
+    let body = format!("{greeting}\n\n{intro}\n\n{closing}");
+
+    let invoice_data = TreatmentInvoiceData {
+        office,
+        patient,
+        treatment: detail.treatment,
+        payments: detail.payments,
+    };
+    let pdf_bytes = build_treatment_invoice_pdf(&invoice_data, locale);
+
+    Ok(PreparedTreatmentInvoice {
+        recipient_email,
+        subject,
+        body,
+        pdf_bytes,
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn open_apple_mail_draft(
+    recipient: &str,
+    subject: &str,
+    body: &str,
+    attachment_path: &Path,
+) -> Result<(), AppError> {
+    const MAIL_DRAFT_SCRIPT: &str = r#"on run argv
+    set recipientEmail to item 1 of argv
+    set mailSubject to item 2 of argv
+    set mailBody to item 3 of argv
+    set attachmentPath to item 4 of argv
+    set attachmentFile to POSIX file attachmentPath as alias
+
+    tell application "Mail"
+        activate
+        set newMessage to make new outgoing message with properties {subject:mailSubject, content:mailBody & linefeed & linefeed, visible:true}
+        tell newMessage
+            make new to recipient at end of to recipients with properties {address:recipientEmail}
+            make new attachment with properties {file name:attachmentFile} at after the last paragraph
+        end tell
+    end tell
+end run"#;
+
+    let path_str = attachment_path
+        .to_str()
+        .ok_or_else(|| AppError::message("Temporary PDF path is not valid UTF-8."))?;
+
+    let output = std::process::Command::new("osascript")
+        .arg("-e")
+        .arg(MAIL_DRAFT_SCRIPT)
+        .args([recipient, subject, body, path_str])
+        .output()
+        .map_err(|e| AppError::message(format!("Failed to launch Apple Mail: {e}")))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let detail = if stderr.is_empty() {
+            format!("osascript exited with status {}", output.status)
+        } else {
+            stderr
+        };
+        return Err(AppError::message(format!(
+            "Failed to prepare email draft in Apple Mail: {detail}"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn open_apple_mail_draft(
+    _recipient: &str,
+    _subject: &str,
+    _body: &str,
+    _attachment_path: &Path,
+) -> Result<(), AppError> {
+    Err(AppError::message(
+        "Apple Mail integration is only supported on macOS.",
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -792,5 +991,159 @@ mod tests {
         delete_treatment_inner(&pool, user_id, free_treatment.id)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn prepares_treatment_invoice_and_enforces_valid_patient_email_guard() {
+        let (pool, user_id, patient_without_email, tt_id) = setup_fixture().await;
+        let (_, office) = resolve_active_user(&pool, Some(user_id)).await.unwrap();
+
+        let t_no_email = create_treatment_inner(
+            &pool,
+            user_id,
+            MedicalTreatmentInput {
+                patient_id: Some(patient_without_email),
+                date: "2026-04-05".to_string(),
+                location_id: Some(1),
+                medical_treatment_type_id: Some(tt_id),
+                price: Some(50.0),
+                note: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        // Patient without email must be rejected with structured Blocked error
+        let missing_err = prepare_treatment_invoice_inner(
+            &pool,
+            user_id,
+            office.clone(),
+            t_no_email.id,
+            PdfLocale::Fr,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(
+            missing_err,
+            AppError::Blocked { ref code, .. } if code == "patient_email_required"
+        ));
+
+        // Patient with invalid email must also be rejected
+        sqlx::query("UPDATE patients SET email = ? WHERE id = ?")
+            .bind("not-an-email")
+            .bind(patient_without_email)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let invalid_err = prepare_treatment_invoice_inner(
+            &pool,
+            user_id,
+            office.clone(),
+            t_no_email.id,
+            PdfLocale::En,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(
+            invalid_err,
+            AppError::Blocked { ref code, .. } if code == "patient_email_required"
+        ));
+
+        // Patient with valid email prepares localized subject/body and PDF bytes
+        let patient_with_email = create_patient_inner(
+            &pool,
+            user_id,
+            PatientInput {
+                first_name: Some("Claire".to_string()),
+                last_name: "Bernard".to_string(),
+                birthdate: None,
+                profession: None,
+                phone: None,
+                mobile_phone: None,
+                email: Some("claire.bernard@example.fr".to_string()),
+                address: Some("8 Rue Garibaldi".to_string()),
+                postal_code: Some("69006".to_string()),
+                city: "Lyon".to_string(),
+                country_id: Some(75),
+                national_insurance_number: None,
+                family_doctor_id: None,
+                physical_therapists_id: None,
+                osteopath_id: None,
+                legal_guardian_id: None,
+                note: None,
+                diabetic: false,
+                universal_healthcare_coverage: false,
+                long_duration_disease: false,
+                diabete_network_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let t_ok = create_treatment_inner(
+            &pool,
+            user_id,
+            MedicalTreatmentInput {
+                patient_id: Some(patient_with_email.id),
+                date: "2026-04-05".to_string(),
+                location_id: Some(1),
+                medical_treatment_type_id: Some(tt_id),
+                price: Some(50.0),
+                note: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let mut named_office = office;
+        named_office.name = Some("Cabinet Lyon".to_string());
+
+        let prepared_fr = prepare_treatment_invoice_inner(
+            &pool,
+            user_id,
+            named_office.clone(),
+            t_ok.id,
+            PdfLocale::Fr,
+        )
+        .await
+        .unwrap();
+        assert_eq!(prepared_fr.recipient_email, "claire.bernard@example.fr");
+        assert!(prepared_fr.subject.contains("Facture"));
+        assert!(prepared_fr.subject.contains("Soin podologique"));
+        assert!(prepared_fr.body.contains("Bonjour Claire Bernard,"));
+        assert!(prepared_fr.body.contains("Cabinet Lyon"));
+        assert!(prepared_fr.pdf_bytes.starts_with(b"%PDF-1.4\n"));
+
+        let prepared_en =
+            prepare_treatment_invoice_inner(&pool, user_id, named_office, t_ok.id, PdfLocale::En)
+                .await
+                .unwrap();
+        assert!(prepared_en.subject.contains("Invoice"));
+        assert!(prepared_en.body.contains("Hello Claire Bernard,"));
+        assert!(prepared_en.pdf_bytes.starts_with(b"%PDF-1.4\n"));
+
+        // Non-owned user cannot prepare invoice
+        let other_user_err = prepare_treatment_invoice_inner(
+            &pool,
+            user_id + 999,
+            Office {
+                id: 1,
+                name: None,
+                address: None,
+                city: None,
+                postal_code: None,
+                country_id: None,
+                phone: None,
+                website: None,
+                email: None,
+                created_at: None,
+                updated_at: None,
+            },
+            t_ok.id,
+            PdfLocale::En,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(other_user_err, AppError::NotFound { .. }));
     }
 }
