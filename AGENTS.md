@@ -58,7 +58,7 @@ Run all checks through `rtk` for compact output (`mise.toml` pins `node`, `pnpm`
 # Unified verification (format:check + lint + check + test)
 rtk mise run verify
 rtk mise run verify:frontend # format:check:frontend + lint:frontend + check:frontend + build:frontend (CI frontend job)
-rtk mise run verify:rust     # format:check:rust + lint:rust + check:rust + test (CI backend job)
+rtk mise run verify:rust     # format:check:rust + lint:rust + test (CI backend job)
 
 # Individual mise tasks
 rtk mise run format:check    # oxfmt --check + cargo fmt --check

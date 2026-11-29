@@ -77,11 +77,10 @@ run = [
 ]
 
 [tasks."verify:rust"]
-description = "Run Rust format:check, lint, check, and tests"
+description = "Run Rust format:check, lint, and tests"
 run = [
   "mise run format:check:rust",
   "mise run lint:rust",
-  "mise run check:rust",
   "mise run test",
 ]
 

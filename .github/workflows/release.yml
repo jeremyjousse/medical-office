@@ -13,8 +13,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify:
+    name: Verify
+    uses: ./.github/workflows/verify.yml
+
   release:
     name: Semantic Release
+    needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -30,15 +35,11 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Rust setup
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup toolchain and dependencies
+        uses: ./.github/actions/setup
         with:
-          components: rustfmt, clippy
-      - name: Install mold linker
-        run: |
-          if ! command -v mold &> /dev/null; then
-            sudo apt-get update && sudo apt-get install -y mold clang
-          fi
+          rust: 'true'
+          pnpm: 'true'
       - name: Cache tomato-toml
         id: cache-tomato
         uses: actions/cache@v6
@@ -47,26 +48,8 @@ jobs:
           key: ${{ runner.os }}-tomato-toml-1.0.0
       - name: Install tomato-toml
         if: steps.cache-tomato.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
         run: cargo install tomato-toml --version 1.0.0
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: '. -> target'
-      - name: Setup mise tools
-        uses: jdx/mise-action@v5
-      - name: Get pnpm store directory
-        id: pnpm-cache
-        shell: bash
-        run: echo "store_path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-      - name: Cache pnpm store
-        uses: actions/cache@v6
-        with:
-          path: ${{ steps.pnpm-cache.outputs.store_path }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-store-
-      - name: Install dependencies
-        run: pnpm i --frozen-lockfile
       - name: Create Release
         id: semantic
         run: pnpm exec semantic-release
@@ -89,6 +72,7 @@ jobs:
   build:
     name: Build & Upload macOS Assets
     needs:
+      - verify
       - release
     if: needs.release.outputs.released == 'true'
     permissions:
@@ -108,31 +92,13 @@ jobs:
         with:
           ref: ${{ needs.release.outputs.release_tag }}
           fetch-depth: 0
-      - name: Rust setup
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup toolchain and dependencies
+        uses: ./.github/actions/setup
         with:
-          toolchain: stable
-          components: rustfmt, clippy
-          targets: ${{ matrix.rust-targets }}
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: '. -> target'
-      - name: Setup mise tools
-        uses: jdx/mise-action@v5
-      - name: Get pnpm store directory
-        id: pnpm-cache
-        shell: bash
-        run: echo "store_path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-      - name: Cache pnpm store
-        uses: actions/cache@v6
-        with:
-          path: ${{ steps.pnpm-cache.outputs.store_path }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-store-
-      - name: Install dependencies
-        run: pnpm i --frozen-lockfile
+          rust: 'true'
+          rust-targets: ${{ matrix.rust-targets }}
+          rust-cache: 'true'
+          pnpm: 'true'
       - name: Build and publish release assets
         uses: tauri-apps/tauri-action@v1
         env:

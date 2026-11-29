@@ -1,0 +1,63 @@
+name: Setup Toolchain & Dependencies
+description: Setup Rust toolchain, Rust cache, mise tools, and pnpm store cache/dependencies
+
+inputs:
+  rust:
+    description: Setup Rust toolchain
+    required: false
+    default: 'false'
+  rust-components:
+    description: Comma-separated rustup components to install
+    required: false
+    default: ''
+  rust-targets:
+    description: Comma-separated rustup targets to install
+    required: false
+    default: ''
+  rust-cache:
+    description: Enable swatinem/rust-cache
+    required: false
+    default: 'false'
+  pnpm:
+    description: Restore pnpm store cache and install dependencies
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Rust setup
+      if: inputs.rust == 'true'
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        components: ${{ inputs.rust-components }}
+        targets: ${{ inputs.rust-targets }}
+
+    - name: Rust cache
+      if: inputs.rust == 'true' && inputs.rust-cache == 'true'
+      uses: swatinem/rust-cache@v2
+      with:
+        workspaces: '. -> target'
+
+    - name: Setup mise tools
+      uses: jdx/mise-action@v5
+
+    - name: Get pnpm store directory
+      if: inputs.pnpm == 'true'
+      id: pnpm-cache
+      shell: bash
+      run: echo "store_path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+    - name: Cache pnpm store
+      if: inputs.pnpm == 'true'
+      uses: actions/cache@v6
+      with:
+        path: ${{ steps.pnpm-cache.outputs.store_path }}
+        key: ${{ runner.os }}-pnpm-store-${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: |
+          ${{ runner.os }}-pnpm-store-
+
+    - name: Install dependencies
+      if: inputs.pnpm == 'true'
+      shell: bash
+      run: pnpm i --frozen-lockfile

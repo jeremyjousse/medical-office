@@ -37,7 +37,7 @@ mise run dev
 | `mise run dev` | Run the desktop app in development mode (`pnpm tauri dev`) |
 | `mise run verify` | Run `format:check`, `lint`, `check`, and `test` |
 | `mise run verify:frontend` | Run frontend `format:check`, `lint`, `check`, and production Vite build |
-| `mise run verify:rust` | Run Rust `format:check`, `lint`, `check`, and `cargo nextest` suite |
+| `mise run verify:rust` | Run Rust `format:check`, `lint`, and `cargo nextest` suite |
 | `mise run format` | Format frontend (`oxfmt`) and Rust (`cargo fmt`) |
 | `mise run format:check` | Verify formatting for frontend and Rust |
 | `mise run lint` | Run `oxlint --deny-warnings` and `cargo clippy --workspace --all-targets -- -D warnings` |
@@ -97,7 +97,7 @@ Once installed and approved, in-app updates via `tauri-plugin-updater` verify Mi
 medical-office/
 ├── .editorconfig               # Shared UTF-8, LF, and indentation rules
 ├── .npmrc                      # pnpm supply-chain policy (ignore-scripts=true)
-├── .github/                    # CI, macOS build, release, sync-labels, Dependabot & PR template
+├── .github/                    # Reusable setup/verify, PR CI, macOS build, release, sync-labels & templates
 ├── Cargo.toml                  # Rust workspace root (members = ["src-tauri"], profiles, clippy lints)
 ├── Cargo.lock                  # Workspace lockfile
 ├── mise.toml                   # Unified task runner & tool pinning (node, pnpm, cargo-nextest)

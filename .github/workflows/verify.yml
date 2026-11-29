@@ -1,0 +1,55 @@
+name: Verify
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Setup toolchain and dependencies
+        uses: ./.github/actions/setup
+        with:
+          pnpm: 'true'
+      - name: Verify frontend
+        run: mise run verify:frontend
+
+  backend:
+    name: Rust & Tauri Checks
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Setup toolchain and dependencies
+        uses: ./.github/actions/setup
+        with:
+          rust: 'true'
+          rust-components: rustfmt, clippy
+          rust-cache: 'true'
+      - name: Verify Rust backend
+        run: mise run verify:rust
+
+  verify:
+    name: Verify
+    needs:
+      - frontend
+      - backend
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check verification results
+        shell: bash
+        run: |
+          if [[ "${{ needs.frontend.result }}" != "success" || "${{ needs.backend.result }}" != "success" ]]; then
+            echo "Verification failed: frontend=${{ needs.frontend.result }}, backend=${{ needs.backend.result }}"
+            exit 1
+          fi
