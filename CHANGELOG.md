@@ -1,3 +1,9 @@
+# [0.3.0](https://github.com/jeremyjousse/medical-office/compare/0.2.5...0.3.0) (2026-11-29)
+
+### Features
+
+* add Tauri in-app auto-updater with ad-hoc macOS signing ([f15df7e](https://github.com/jeremyjousse/medical-office/commit/f15df7ecad6bd6414d6f59dcb57f19d8c8201c8a))
+
 ## [0.2.5](https://github.com/jeremyjousse/medical-office/compare/0.2.4...0.2.5) (2026-11-29)
 
 ### Bug Fixes
