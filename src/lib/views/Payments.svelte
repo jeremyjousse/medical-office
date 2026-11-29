@@ -60,7 +60,8 @@
       listing = await listPayments({
         page: targetPage,
         per_page: f.per_page,
-        paid_at: f.paid_at || undefined,
+        paid_at_gteq: f.paid_at_gteq || undefined,
+        paid_at_lteq: f.paid_at_lteq || undefined,
         payment_type: f.payment_type,
       });
       appState.paymentFilters.page = listing.page;
@@ -231,12 +232,21 @@
                 <td></td>
                 <td></td>
                 <td>
-                  <input
-                    type="date"
-                    class="input input-bordered input-xs w-full max-w-44"
-                    aria-label={appState.tr('paymentPaidAt')}
-                    bind:value={appState.paymentFilters.paid_at}
-                  />
+                  <div class="flex min-w-60 items-center gap-1">
+                    <input
+                      type="date"
+                      class="input input-bordered input-xs w-full"
+                      aria-label={appState.tr('paymentPaidAtFrom')}
+                      bind:value={appState.paymentFilters.paid_at_gteq}
+                    />
+                    <span class="text-base-content/60 text-xs">{appState.tr('toRange')}</span>
+                    <input
+                      type="date"
+                      class="input input-bordered input-xs w-full"
+                      aria-label={appState.tr('paymentPaidAtTo')}
+                      bind:value={appState.paymentFilters.paid_at_lteq}
+                    />
+                  </div>
                 </td>
                 <td>
                   <select

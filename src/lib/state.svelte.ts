@@ -56,7 +56,8 @@ export interface TreatmentFiltersState {
 }
 
 export interface PaymentFiltersState {
-  paid_at: string;
+  paid_at_gteq: string;
+  paid_at_lteq: string;
   payment_type: number | null;
   page: number;
   per_page: number;
@@ -111,9 +112,17 @@ export function defaultTreatmentFilters(): TreatmentFiltersState {
   };
 }
 
+function currentMonthStartLocalDate(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  return `${year}-${month}-01`;
+}
+
 export function defaultPaymentFilters(): PaymentFiltersState {
   return {
-    paid_at: '',
+    paid_at_gteq: '',
+    paid_at_lteq: '',
     payment_type: null,
     page: 1,
     per_page: 10,
@@ -122,7 +131,7 @@ export function defaultPaymentFilters(): PaymentFiltersState {
 
 export function defaultPaymentListingFilters(): PaymentListingFiltersState {
   return {
-    paid_at_gteq: '',
+    paid_at_gteq: currentMonthStartLocalDate(),
     paid_at_lteq: '',
     payment_type: null,
   };

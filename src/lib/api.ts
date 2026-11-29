@@ -271,7 +271,8 @@ export interface PaymentView extends Payment {
 export interface PaymentFilter {
   page?: number;
   per_page?: number;
-  paid_at?: string;
+  paid_at_gteq?: string;
+  paid_at_lteq?: string;
   payment_type?: number | null;
 }
 
