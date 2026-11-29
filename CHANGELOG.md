@@ -1,3 +1,9 @@
+## [0.2.2](https://github.com/jeremyjousse/medical-office/compare/0.2.1...0.2.2) (2026-11-29)
+
+### Bug Fixes
+
+* add build devtool for debut ([aa0e7a4](https://github.com/jeremyjousse/medical-office/commit/aa0e7a421a95270581536ff142b9aca91a7bdb53))
+
 ## [0.2.1](https://github.com/jeremyjousse/medical-office/compare/0.2.0...0.2.1) (2026-11-29)
 
 ### Bug Fixes
