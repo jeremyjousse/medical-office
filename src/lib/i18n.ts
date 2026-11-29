@@ -17,6 +17,28 @@ const en = {
   navExportDb: 'Export SQLite DB',
   navProfile: 'Active Profile',
   navLanguage: 'Language',
+  navCheckUpdates: 'Check for updates',
+
+  // Software Update
+  updateTitle: 'Software Update',
+  updateAvailableBadge: 'Update available',
+  updateChecking: 'Checking for updates...',
+  updateUpToDate: 'Medical Office is up to date.',
+  updateUpToDateVersion: 'Medical Office is up to date (v{version}).',
+  updateAvailableTitle: 'A new version is available!',
+  updateAvailableBody: 'Medical Office v{version} is available (currently v{current}).',
+  updateReleaseNotes: 'Release notes',
+  updateDownloadInstall: 'Download & Install',
+  updateLater: 'Later',
+  updateDownloading: 'Downloading and installing update...',
+  updateDownloadingProgress: '{percent}% ({downloaded} / {total})',
+  updateDownloadedBytes: '{downloaded} downloaded',
+  updateReadyTitle: 'Update installed',
+  updateReadyBody:
+    'Medical Office v{version} has been installed. Restart the application to apply the update.',
+  updateRestartNow: 'Restart now',
+  updateRetry: 'Retry',
+  updateCheckFailed: 'Update error: {error}',
 
   // Common
   back: 'Back',
@@ -372,6 +394,28 @@ const fr: Record<TranslationKey, string> = {
   navExportDb: 'Exporter la base SQLite',
   navProfile: 'Profil actif',
   navLanguage: 'Langue',
+  navCheckUpdates: 'Rechercher des mises à jour',
+
+  // Software Update
+  updateTitle: 'Mise à jour logicielle',
+  updateAvailableBadge: 'Mise à jour disponible',
+  updateChecking: 'Recherche de mises à jour...',
+  updateUpToDate: 'Cabinet Médical est à jour.',
+  updateUpToDateVersion: 'Cabinet Médical est à jour (v{version}).',
+  updateAvailableTitle: 'Une nouvelle version est disponible !',
+  updateAvailableBody: 'Cabinet Médical v{version} est disponible (version actuelle : v{current}).',
+  updateReleaseNotes: 'Notes de version',
+  updateDownloadInstall: 'Télécharger et installer',
+  updateLater: 'Plus tard',
+  updateDownloading: 'Téléchargement et installation de la mise à jour...',
+  updateDownloadingProgress: '{percent} % ({downloaded} / {total})',
+  updateDownloadedBytes: '{downloaded} téléchargés',
+  updateReadyTitle: 'Mise à jour installée',
+  updateReadyBody:
+    'Cabinet Médical v{version} a été installée. Redémarrez l’application pour appliquer la mise à jour.',
+  updateRestartNow: 'Redémarrer maintenant',
+  updateRetry: 'Réessayer',
+  updateCheckFailed: 'Erreur de mise à jour : {error}',
 
   // Common
   back: 'Retour',

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import Flash from './lib/components/Flash.svelte';
   import Navbar from './lib/components/Navbar.svelte';
+  import UpdateModal from './lib/components/UpdateModal.svelte';
   import { appState } from './lib/state.svelte';
   import BankAccounts from './lib/views/BankAccounts.svelte';
   import BankDeposits from './lib/views/BankDeposits.svelte';
@@ -25,6 +26,7 @@
     };
     window.addEventListener('hashchange', onHashChange);
     appState.init();
+    void appState.checkUpdatesSilently();
     return () => window.removeEventListener('hashchange', onHashChange);
   });
 </script>
@@ -32,6 +34,7 @@
 <div class="bg-base-200 flex min-h-screen flex-col">
   <Navbar />
   <Flash />
+  <UpdateModal />
 
   <main class="flex-1">
     {#if appState.initializing}
