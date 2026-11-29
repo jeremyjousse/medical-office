@@ -1,3 +1,9 @@
+# [0.6.0](https://github.com/jeremyjousse/medical-office/compare/0.5.0...0.6.0) (2026-11-29)
+
+### Features
+
+* **payments:** add date range filter on payments list and default listing start date ([7b2047d](https://github.com/jeremyjousse/medical-office/commit/7b2047df77baa2650562b3bb2f8ae2bf8408c2ec)), closes [#53](https://github.com/jeremyjousse/medical-office/issues/53)
+
 # [0.5.0](https://github.com/jeremyjousse/medical-office/compare/0.4.0...0.5.0) (2026-11-29)
 
 ### Features
