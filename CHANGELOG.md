@@ -1,3 +1,9 @@
+## [0.2.4](https://github.com/jeremyjousse/medical-office/compare/0.2.3...0.2.4) (2026-11-29)
+
+### Bug Fixes
+
+* adpat css to old safari ([34a2be6](https://github.com/jeremyjousse/medical-office/commit/34a2be6e72cdbc218c07fe7d89d482863842496b))
+
 ## [0.2.3](https://github.com/jeremyjousse/medical-office/compare/0.2.2...0.2.3) (2026-11-29)
 
 ### Bug Fixes
