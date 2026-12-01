@@ -28,3 +28,7 @@
     overflow: visible !important;
   }
 }
+
+:is(.input, .select, .textarea, .file-input):is(:focus, :focus-within) {
+  outline-offset: -1px;
+}
