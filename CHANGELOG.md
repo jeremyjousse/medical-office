@@ -1,3 +1,10 @@
+# [0.7.0](https://github.com/jeremyjousse/medical-office/compare/0.6.0...0.7.0) (2026-12-01)
+
+### Features
+
+* fix css format ([8cc0694](https://github.com/jeremyjousse/medical-office/commit/8cc0694de0920538e5138a55930c06e12463dd42))
+* update input focus and allow dark mode ([90f5cc4](https://github.com/jeremyjousse/medical-office/commit/90f5cc4d057e3da558ada0c5ea473f9d20ebf28d))
+
 # [0.6.0](https://github.com/jeremyjousse/medical-office/compare/0.5.0...0.6.0) (2026-11-29)
 
 ### Features
