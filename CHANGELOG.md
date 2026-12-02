@@ -1,3 +1,10 @@
+## [0.7.1](https://github.com/jeremyjousse/medical-office/compare/0.7.0...0.7.1) (2026-12-02)
+
+### Bug Fixes
+
+* **release:** align Tauri npm packages and preserve Cargo.lock on release ([3d3fc97](https://github.com/jeremyjousse/medical-office/commit/3d3fc9790cf2c532b9a4c19a2bf4be55069595f9))
+* **release:** remove --offline from cargo workspace update ([b77a816](https://github.com/jeremyjousse/medical-office/commit/b77a816853d619b7c4cc885d96612d838b2d32f3))
+
 # [0.7.0](https://github.com/jeremyjousse/medical-office/compare/0.6.0...0.7.0) (2026-12-01)
 
 ### Features
