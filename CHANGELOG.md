@@ -1,3 +1,9 @@
+# [0.8.0](https://github.com/jeremyjousse/medical-office/compare/0.7.1...0.8.0) (2026-12-04)
+
+### Features
+
+* **treatments:** open detail modal after creation with conditional payment flow ([60743f0](https://github.com/jeremyjousse/medical-office/commit/60743f02a1293aff261314726dff551fa21f9ac1)), closes [#58](https://github.com/jeremyjousse/medical-office/issues/58)
+
 ## [0.7.1](https://github.com/jeremyjousse/medical-office/compare/0.7.0...0.7.1) (2026-12-02)
 
 ### Bug Fixes
