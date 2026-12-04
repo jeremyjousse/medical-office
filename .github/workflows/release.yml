@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Existing git tag to publish or rebuild (leave empty to run semantic-release)'
+        description: 'Existing git tag to publish or rebuild (leave empty to run release-please)'
         required: false
         type: string
 
@@ -24,152 +24,97 @@ jobs:
     uses: ./.github/workflows/verify.yml
 
   release:
-    name: Semantic Release
+    name: Release Please
     needs: verify
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
       contents: write
       issues: write
       pull-requests: write
     outputs:
-      released: ${{ steps.semantic.outputs.released }}
-      release_id: ${{ steps.release_id.outputs.result }}
-      release_tag: ${{ steps.semantic.outputs.release_tag }}
+      released: ${{ steps.release_meta.outputs.released }}
+      release_id: ${{ steps.release_meta.outputs.release_id }}
+      release_tag: ${{ steps.release_meta.outputs.release_tag }}
     steps:
-      - name: Checkout repository
+      - name: Run release-please
+        id: release_please
+        if: inputs.release_tag == ''
+        uses: googleapis/release-please-action@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Checkout Release PR branch
+        if: inputs.release_tag == '' && steps.release_please.outputs.prs_created == 'true' && steps.release_please.outputs.pr != ''
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-      - name: Setup toolchain and dependencies
-        uses: ./.github/actions/setup
-        with:
-          pnpm: 'true'
-      - name: Create or Recover Release
-        id: semantic
+          ref: ${{ fromJson(steps.release_please.outputs.pr).headBranchName }}
+
+      - name: Sync Cargo.lock in Release PR
+        if: inputs.release_tag == '' && steps.release_please.outputs.prs_created == 'true' && steps.release_please.outputs.pr != ''
+        run: |
+          set -euo pipefail
+          node -e '
+            const { readFileSync, writeFileSync } = require("node:fs");
+            const cargoToml = readFileSync("Cargo.toml", "utf8");
+            const versionMatch = cargoToml.match(/\[workspace\.package\](?:\r?\n(?!\[)[^\r\n]*)*?\r?\nversion\s*=\s*"([^"]+)"/);
+            if (!versionMatch) {
+              throw new Error("Could not find [workspace.package] version in Cargo.toml");
+            }
+            const nextVersion = versionMatch[1];
+            const lock = readFileSync("Cargo.lock", "utf8");
+            const lockPattern = /(\[\[package\]\]\r?\nname = "medical-office"\r?\nversion = ")([^"]+)(")/;
+            if (!lockPattern.test(lock)) {
+              throw new Error("Could not find [[package]] medical-office version in Cargo.lock");
+            }
+            const updated = lock.replace(lockPattern, `$1${nextVersion}$3`);
+            if (updated !== lock) {
+              writeFileSync("Cargo.lock", updated, "utf8");
+            }
+          '
+          if ! git diff --quiet Cargo.lock; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add Cargo.lock
+            git commit -m "chore(release): sync Cargo.lock"
+            git push
+          fi
+
+      - name: Resolve release metadata
+        id: release_meta
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DISPATCH_TAG: ${{ inputs.release_tag }}
+          RELEASE_CREATED: ${{ steps.release_please.outputs.release_created }}
+          RELEASE_TAG: ${{ steps.release_please.outputs.tag_name }}
+          RELEASE_ID: ${{ steps.release_please.outputs.id }}
         run: |
           set -euo pipefail
 
-          ensure_github_release() {
-            local tag="$1"
-            local ref="$2"
-
-            if gh release view "$tag" >/dev/null 2>&1; then
-              echo "GitHub Release $tag already exists."
-              return 0
-            fi
-
-            local notes_file
-            notes_file=$(mktemp)
-            if git show "${ref}:CHANGELOG.md" >/dev/null 2>&1; then
-              local changelog_file
-              changelog_file=$(mktemp)
-              git show "${ref}:CHANGELOG.md" > "$changelog_file"
-              node .github/scripts/extract-changelog.mjs "$tag" "$changelog_file" > "$notes_file" || true
-              rm -f "$changelog_file"
-            elif [ -f CHANGELOG.md ]; then
-              node .github/scripts/extract-changelog.mjs "$tag" CHANGELOG.md > "$notes_file" || true
-            fi
-
-            if [ -s "$notes_file" ]; then
-              gh release create "$tag" --target "$ref" --title "$tag" --notes-file "$notes_file"
-            else
-              gh release create "$tag" --target "$ref" --title "$tag" --generate-notes
-            fi
-            rm -f "$notes_file"
-          }
-
           if [ -n "${DISPATCH_TAG:-}" ]; then
-            git fetch --tags --force origin
-            git rev-parse --verify "refs/tags/${DISPATCH_TAG}" >/dev/null
-            ensure_github_release "$DISPATCH_TAG" "$DISPATCH_TAG"
+            gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${DISPATCH_TAG}" >/dev/null
+            if ! RELEASE_ID=$(gh release view "$DISPATCH_TAG" --json databaseId --jq .databaseId 2>/dev/null); then
+              gh release create "$DISPATCH_TAG" --target "$DISPATCH_TAG" --title "$DISPATCH_TAG" --generate-notes
+              RELEASE_ID=$(gh release view "$DISPATCH_TAG" --json databaseId --jq .databaseId)
+            fi
             {
               echo "released=true"
               echo "release_tag=${DISPATCH_TAG}"
-              echo "release_version=${DISPATCH_TAG#v}"
+              echo "release_id=${RELEASE_ID}"
             } >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          BEFORE_SHA=$(git rev-parse HEAD)
-          SR_STATUS=0
-
-          for attempt in 1 2; do
-            set +e
-            pnpm exec semantic-release
-            SR_STATUS=$?
-            set -e
-
-            if [ "$SR_STATUS" -eq 0 ]; then
-              exit 0
+          if [ "${RELEASE_CREATED:-}" = "true" ]; then
+            if [ -z "${RELEASE_ID:-}" ]; then
+              RELEASE_ID=$(gh release view "$RELEASE_TAG" --json databaseId --jq .databaseId)
             fi
-
-            REMOTE_SHA=$(git ls-remote origin refs/heads/main | awk '{print $1}')
-            if [ "$attempt" -eq 1 ] && [ "$REMOTE_SHA" = "$BEFORE_SHA" ]; then
-              echo "semantic-release failed before pushing to main (exit $SR_STATUS); retrying in 5s..."
-              sleep 5
-              continue
-            fi
-            break
-          done
-
-          git fetch --tags --prune origin +refs/heads/main:refs/remotes/origin/main
-          REMOTE_HEAD=$(git rev-parse refs/remotes/origin/main)
-          REMOTE_SUBJECT=$(git log -1 --format=%s "$REMOTE_HEAD")
-
-          if [ "$REMOTE_HEAD" != "$BEFORE_SHA" ] && [[ "$REMOTE_SUBJECT" =~ ^chore\(release\):\ ([^[:space:]]+)\ \[skip\ ci\]$ ]]; then
-            TAG="${BASH_REMATCH[1]}"
-            echo "Recovering partial release for tag $TAG at $REMOTE_HEAD..."
-
-            if ! git ls-remote --tags origin "refs/tags/${TAG}" | grep -q .; then
-              git tag -f "$TAG" "$REMOTE_HEAD"
-              TAG_PUSHED=false
-              for attempt in 1 2 3; do
-                if git push origin "refs/tags/${TAG}"; then
-                  TAG_PUSHED=true
-                  break
-                fi
-                sleep $((attempt * 2))
-              done
-              if [ "$TAG_PUSHED" != "true" ]; then
-                echo "Error: failed to push tag $TAG to origin after 3 attempts."
-                exit 1
-              fi
-            fi
-
-            if git show-ref --verify --quiet "refs/notes/semantic-release-${TAG}"; then
-              for attempt in 1 2 3; do
-                git push origin "refs/notes/semantic-release-${TAG}" && break || sleep $((attempt * 2))
-              done || echo "Warning: could not push git notes for $TAG; continuing release."
-            fi
-
-            ensure_github_release "$TAG" "$REMOTE_HEAD"
             {
               echo "released=true"
-              echo "release_tag=${TAG}"
-              echo "release_version=${TAG#v}"
+              echo "release_tag=${RELEASE_TAG}"
+              echo "release_id=${RELEASE_ID}"
             } >> "$GITHUB_OUTPUT"
-            exit 0
           fi
-
-          exit "$SR_STATUS"
-      - name: Get release id
-        id: release_id
-        if: steps.semantic.outputs.released == 'true'
-        uses: actions/github-script@v9
-        with:
-          script: |
-            const tag = "${{ steps.semantic.outputs.release_tag }}";
-            const { data } = await github.rest.repos.getReleaseByTag({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              tag: tag
-            });
-            return data.id;
 
   build:
     name: Build & Upload macOS Assets
