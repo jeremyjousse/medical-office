@@ -10,10 +10,9 @@ module.exports = {
     [
       '@semantic-release/exec',
       {
-        prepareCmd:
-          'echo "NEXT_RELEASE=${nextRelease.version}" >> $GITHUB_ENV && tomato set workspace.package.version ${nextRelease.version} Cargo.toml && cargo update --workspace',
+        prepareCmd: 'node .github/scripts/bump-cargo-version.mjs ${nextRelease.version}',
         publishCmd:
-          'echo "released=true" >> $GITHUB_OUTPUT && echo "release_tag=${nextRelease.gitTag}" >> $GITHUB_OUTPUT && echo "release_version=${nextRelease.version}" >> $GITHUB_OUTPUT',
+          'echo "released=true" >> "$GITHUB_OUTPUT" && echo "release_tag=${nextRelease.gitTag}" >> "$GITHUB_OUTPUT" && echo "release_version=${nextRelease.version}" >> "$GITHUB_OUTPUT"',
       },
     ],
     [
