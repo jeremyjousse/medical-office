@@ -1,3 +1,9 @@
+## [0.8.1](https://github.com/jeremyjousse/medical-office/compare/0.8.0...0.8.1) (2026-12-04)
+
+### Bug Fixes
+
+* **release:** make semantic-release deterministic and self-healing ([305ba28](https://github.com/jeremyjousse/medical-office/commit/305ba28f48324c944d0b10dc99118c099b8d71c6))
+
 # [0.8.0](https://github.com/jeremyjousse/medical-office/compare/0.7.1...0.8.0) (2026-12-04)
 
 ### Features
