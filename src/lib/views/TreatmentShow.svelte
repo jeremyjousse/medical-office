@@ -1,10 +1,13 @@
 <script lang="ts">
   import { ArrowLeft, Eye, Mail, Pencil, Plus, Trash2 } from '@lucide/svelte';
   import {
+    canAddTreatmentPayment,
     deletePayment,
+    formatTreatmentSummary,
     getTreatment,
     parseApiError,
     sendTreatmentInvoiceMail,
+    treatmentRemainingAmount,
     type MedicalTreatmentDetail,
     type Payment,
   } from '../api';
@@ -71,15 +74,6 @@
     return tr.patient_city ? `${name} (${tr.patient_city})` : name || '—';
   }
 
-  function treatmentSummaryLabel(d: MedicalTreatmentDetail): string {
-    const tr = d.treatment;
-    const name = [tr.patient_last_name, tr.patient_first_name].filter(Boolean).join(' ').trim();
-    const tInfo = [tr.treatment_type_name, tr.date ? tr.date.slice(0, 10) : '']
-      .filter(Boolean)
-      .join(' ');
-    return name ? `${name} (${tInfo})` : tInfo;
-  }
-
   function openAddPaymentModal() {
     editingPaymentId = undefined;
     paymentModalOpen = true;
@@ -140,10 +134,12 @@
         <h1 class="text-xl font-bold">{appState.tr('treatmentDetailTitle')}</h1>
         <div class="flex flex-wrap items-center gap-2">
           {#if detail}
-            <button type="button" class="btn btn-sm btn-primary" onclick={openAddPaymentModal}>
-              <Plus class="h-4 w-4" />
-              {appState.tr('treatmentAddPayment')}
-            </button>
+            {#if canAddTreatmentPayment(detail.treatment)}
+              <button type="button" class="btn btn-sm btn-primary" onclick={openAddPaymentModal}>
+                <Plus class="h-4 w-4" />
+                {appState.tr('treatmentAddPayment')}
+              </button>
+            {/if}
             <button
               type="button"
               class="btn btn-sm btn-outline"
@@ -320,8 +316,8 @@
     <PaymentForm
       paymentId={editingPaymentId}
       fixedMedicalTreatmentId={detail.treatment.id}
-      fixedTreatmentLabel={treatmentSummaryLabel(detail)}
-      defaultAmount={detail.treatment.price}
+      fixedTreatmentLabel={formatTreatmentSummary(detail.treatment)}
+      defaultAmount={treatmentRemainingAmount(detail.treatment)}
       defaultAccountOwner={detail.treatment.patient_last_name}
       onSaved={handlePaymentSaved}
       onCancel={() => {

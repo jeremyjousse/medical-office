@@ -60,11 +60,11 @@
         {@render children?.()}
       </div>
       {#if footer}
-        <div class="modal-action">
+        <div class="modal-action flex-wrap gap-2">
           {@render footer()}
         </div>
       {:else if !hideActions}
-        <div class="modal-action">
+        <div class="modal-action flex-wrap gap-2">
           <button type="button" class="btn btn-ghost" disabled={loading} onclick={onCancel}>
             {cancelLabel ?? appState.tr('cancel')}
           </button>

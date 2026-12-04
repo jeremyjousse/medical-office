@@ -700,3 +700,24 @@ export const onNativeMenuAction = (handler: (action: NativeMenuAction) => void) 
   listen<NativeMenuAction>('native-menu-action', (event) => {
     handler(event.payload);
   });
+
+export function treatmentRemainingAmount(treatment: MedicalTreatmentView): number {
+  const priceCents = Math.round((treatment.price ?? 0) * 100);
+  const paidCents = Math.round((treatment.payments_total ?? 0) * 100);
+  return Math.max(0, priceCents - paidCents) / 100;
+}
+
+export function canAddTreatmentPayment(treatment: MedicalTreatmentView): boolean {
+  return treatment.status !== 1 && treatmentRemainingAmount(treatment) > 0;
+}
+
+export function formatTreatmentSummary(treatment: MedicalTreatmentView): string {
+  const name = [treatment.patient_last_name, treatment.patient_first_name]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+  const tInfo = [treatment.treatment_type_name, treatment.date ? treatment.date.slice(0, 10) : '']
+    .filter(Boolean)
+    .join(' ');
+  return name ? `${name} (${tInfo})` : tInfo;
+}
