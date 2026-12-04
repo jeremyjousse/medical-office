@@ -14,7 +14,9 @@
     Mail,
   } from '@lucide/svelte';
   import {
+    canAddTreatmentPayment,
     createDocumentScan,
+    formatTreatmentSummary,
     getDocumentScan,
     getPatient,
     getTreatment,
@@ -26,6 +28,7 @@
     pickDocumentScanFile,
     scanAssetUrl,
     sendTreatmentInvoiceMail,
+    treatmentRemainingAmount,
     type DocumentScanView,
     type MedicalTreatmentDetail,
     type MedicalTreatmentType,
@@ -35,6 +38,7 @@
   } from '../api';
   import Modal from '../components/Modal.svelte';
   import Pagination from '../components/Pagination.svelte';
+  import PaymentForm from '../components/PaymentForm.svelte';
   import TreatmentForm from '../components/TreatmentForm.svelte';
   import {
     locationLabel,
@@ -84,8 +88,10 @@
   let detailModalOpen = $state(false);
   let detailLoading = $state(false);
   let detailData = $state<MedicalTreatmentDetail | null>(null);
+  let paymentModalOpen = $state(false);
   let sendingInvoice = $state(false);
   let detailMailFeedback = $state<{ type: 'success' | 'error'; message: string } | null>(null);
+  let detailRequestToken = 0;
 
   let locOptions = $derived(locationOptions(appState.locale));
   let statusOptions = $derived(treatmentStatusOptions(appState.locale));
@@ -132,6 +138,8 @@
       filterStatus = null;
       addModalOpen = false;
       detailModalOpen = false;
+      paymentModalOpen = false;
+      detailRequestToken += 1;
       sendingInvoice = false;
       detailMailFeedback = null;
       scanAddModalOpen = false;
@@ -189,18 +197,56 @@
   }
 
   async function openTreatmentDetail(treatmentId: number) {
+    const token = ++detailRequestToken;
+    paymentModalOpen = false;
     detailModalOpen = true;
     detailLoading = true;
     detailData = null;
     sendingInvoice = false;
     detailMailFeedback = null;
     try {
-      detailData = await getTreatment(treatmentId);
+      const detail = await getTreatment(treatmentId);
+      if (token !== detailRequestToken) return;
+      detailData = detail;
     } catch (err) {
+      if (token !== detailRequestToken) return;
       detailModalOpen = false;
       appState.addFlash('error', parseApiError(err, appState.locale).message);
     } finally {
-      detailLoading = false;
+      if (token === detailRequestToken) {
+        detailLoading = false;
+      }
+    }
+  }
+
+  function closeTreatmentDetailModal() {
+    detailRequestToken += 1;
+    detailModalOpen = false;
+    paymentModalOpen = false;
+  }
+
+  function openAddPaymentModal() {
+    if (!detailData || !canAddTreatmentPayment(detailData.treatment)) return;
+    paymentModalOpen = true;
+  }
+
+  async function handlePaymentSaved() {
+    const treatmentId = detailData?.treatment.id;
+    const token = detailRequestToken;
+    paymentModalOpen = false;
+    appState.addFlash('success', appState.tr('paymentCreatedSuccess'));
+    if (!treatmentId) return;
+
+    try {
+      const [refreshedDetail] = await Promise.all([
+        getTreatment(treatmentId),
+        patient ? loadPatientTreatments(patient.id, tPage) : Promise.resolve(),
+      ]);
+      if (token === detailRequestToken) {
+        detailData = refreshedDetail;
+      }
+    } catch (err) {
+      appState.addFlash('error', parseApiError(err, appState.locale).message);
     }
   }
 
@@ -224,16 +270,19 @@
     }
   }
 
-  async function handleTreatmentSaved() {
+  async function handleTreatmentSaved(saved: MedicalTreatmentView) {
     addModalOpen = false;
     appState.addFlash('success', appState.tr('treatmentCreatedSuccess'));
-    if (patient) {
-      tPage = 1;
-      await Promise.all([
-        loadPatientTreatments(patient.id, 1),
-        getPatient(patient.id).then((p) => (patient = p)),
-      ]);
-    }
+    const refreshPatientPromise = patient
+      ? (() => {
+          tPage = 1;
+          return Promise.all([
+            loadPatientTreatments(patient.id, 1),
+            getPatient(patient.id).then((p) => (patient = p)),
+          ]);
+        })()
+      : Promise.resolve();
+    await Promise.all([refreshPatientPromise, openTreatmentDetail(saved.id)]);
   }
 
   function revokePdfBlobUrl() {
@@ -736,11 +785,11 @@
 
 <!-- Treatment Detail Modal -->
 <Modal
-  open={detailModalOpen}
+  open={detailModalOpen && !paymentModalOpen}
   title={appState.tr('treatmentDetailTitle')}
-  boxClass="max-w-xl"
+  boxClass="max-w-3xl"
   hideActions={!detailData}
-  onCancel={() => (detailModalOpen = false)}
+  onCancel={closeTreatmentDetailModal}
 >
   {#if detailLoading}
     <div class="flex justify-center py-8">
@@ -829,6 +878,12 @@
   {#snippet footer()}
     {#if detailData}
       {@const tr = detailData.treatment}
+      {#if canAddTreatmentPayment(tr)}
+        <button type="button" class="btn btn-primary btn-sm" onclick={openAddPaymentModal}>
+          <Plus class="h-3.5 w-3.5" />
+          {appState.tr('treatmentAddPayment')}
+        </button>
+      {/if}
       <button
         type="button"
         class="btn btn-outline btn-sm"
@@ -848,7 +903,7 @@
         type="button"
         class="btn btn-outline btn-sm"
         onclick={() => {
-          detailModalOpen = false;
+          closeTreatmentDetailModal();
           appState.navigate(`/medical-treatments/${tr.id}/edit`);
         }}
       >
@@ -856,10 +911,30 @@
         {appState.tr('edit')}
       </button>
     {/if}
-    <button type="button" class="btn btn-ghost btn-sm" onclick={() => (detailModalOpen = false)}>
+    <button type="button" class="btn btn-ghost btn-sm" onclick={closeTreatmentDetailModal}>
       {appState.tr('close')}
     </button>
   {/snippet}
+</Modal>
+
+<!-- Add Payment Modal (stays in patient context) -->
+<Modal
+  open={paymentModalOpen}
+  title={appState.tr('paymentNewTitle')}
+  boxClass="max-w-2xl"
+  hideActions
+  onCancel={() => (paymentModalOpen = false)}
+>
+  {#if paymentModalOpen && detailData}
+    <PaymentForm
+      fixedMedicalTreatmentId={detailData.treatment.id}
+      fixedTreatmentLabel={formatTreatmentSummary(detailData.treatment)}
+      defaultAmount={treatmentRemainingAmount(detailData.treatment)}
+      defaultAccountOwner={detailData.treatment.patient_last_name}
+      onSaved={handlePaymentSaved}
+      onCancel={() => (paymentModalOpen = false)}
+    />
+  {/if}
 </Modal>
 
 <!-- Add Document Scan Modal -->
