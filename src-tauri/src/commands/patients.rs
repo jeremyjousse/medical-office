@@ -1,51 +1,43 @@
+mod csv_import;
+#[cfg(test)]
+mod tests;
+
+pub use crate::models::PatientView;
+pub use csv_import::{import_patients_csv_inner, ImportPatientsResult};
+
 use crate::db::AppState;
 use crate::error::{escape_like_pattern, AppError, ValidationBuilder};
 use crate::models::{
-    escape_html_rails, normalize_listing_pagination, normalize_rails_date, now_rails_timestamp,
-    titlecase_words, PaginatedResult, RailsBool,
+    normalize_pagination, normalize_rails_date, now_rails_timestamp, PaginatedResult, RailsBool,
+    MAX_LISTING_PER_PAGE,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
-use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
 use tauri::State;
 
 pub const DEFAULT_PATIENTS_PER_PAGE: i64 = 10;
 
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-pub struct PatientView {
-    pub id: i64,
-    pub first_name: Option<String>,
-    pub last_name: Option<String>,
-    pub birthdate: Option<String>,
-    pub profession: Option<String>,
-    pub phone: Option<String>,
-    pub mobile_phone: Option<String>,
-    pub email: Option<String>,
-    pub address: Option<String>,
-    pub postal_code: Option<String>,
-    pub city: Option<String>,
-    pub country_id: Option<i64>,
-    pub country_name: Option<String>,
-    pub national_insurance_number: Option<String>,
-    pub family_doctor_id: Option<i64>,
-    pub family_doctor_label: Option<String>,
-    pub physical_therapists_id: Option<i64>,
-    pub physical_therapists_label: Option<String>,
-    pub osteopath_id: Option<i64>,
-    pub osteopath_label: Option<String>,
-    pub legal_guardian_id: Option<i64>,
-    pub note: Option<String>,
-    pub diabetic: Option<RailsBool>,
-    pub universal_healthcare_coverage: Option<RailsBool>,
-    pub long_duration_disease: Option<RailsBool>,
-    pub diabete_network_id: Option<i64>,
-    pub pod_grade: Option<i64>,
-    pub user_id: Option<i64>,
-    pub created_at: Option<String>,
-    pub updated_at: Option<String>,
-    pub treatments_count: i64,
+/// Word capitalization matching Rails `Patient#set_first_name_and_last_name_uppercase` (`gsub(/\b(\w)/)`).
+pub(super) fn titlecase_words(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut at_word_start = true;
+    for ch in raw.chars() {
+        if ch.is_alphanumeric() {
+            if at_word_start {
+                for upper in ch.to_uppercase() {
+                    out.push(upper);
+                }
+                at_word_start = false;
+            } else {
+                out.push(ch);
+            }
+        } else {
+            out.push(ch);
+            at_word_start = true;
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -67,6 +59,7 @@ pub struct PractitionerOption {
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct PatientFilter {
     pub page: Option<i64>,
     pub per_page: Option<i64>,
@@ -77,6 +70,7 @@ pub struct PatientFilter {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PatientInput {
     pub first_name: Option<String>,
     pub last_name: String,
@@ -104,13 +98,6 @@ pub struct PatientInput {
     pub diabete_network_id: Option<i64>,
     #[serde(default)]
     pub pod_grade: Option<i64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ImportPatientsResult {
-    pub imported_count: i64,
-    pub skipped_count: i64,
-    pub total_rows: i64,
 }
 
 const PATIENT_SELECT_SQL: &str = "
@@ -240,8 +227,12 @@ pub async fn list_patients_inner(
     user_id: i64,
     filter: PatientFilter,
 ) -> Result<PaginatedResult<PatientView>, AppError> {
-    let (page, per_page, offset) =
-        normalize_listing_pagination(filter.page, filter.per_page, DEFAULT_PATIENTS_PER_PAGE);
+    let (page, per_page, offset) = normalize_pagination(
+        filter.page,
+        filter.per_page,
+        DEFAULT_PATIENTS_PER_PAGE,
+        MAX_LISTING_PER_PAGE,
+    );
 
     let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM patients WHERE user_id = ?")
         .bind(user_id)
@@ -359,6 +350,36 @@ struct ValidatedPatient {
     pod_grade: Option<i64>,
 }
 
+async fn validate_country_ref(
+    pool: &SqlitePool,
+    country_id: Option<i64>,
+    v: &mut ValidationBuilder,
+) -> Result<i64, AppError> {
+    match country_id {
+        Some(id) if id > 0 => {
+            let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM countries WHERE id = ?")
+                .bind(id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| AppError::message(format!("Failed to verify country: {e}")))?;
+            if exists.is_none() {
+                v.push(
+                    "country_id",
+                    "invalid_country",
+                    "Selected country is invalid.",
+                );
+                Ok(0)
+            } else {
+                Ok(id)
+            }
+        }
+        _ => {
+            v.push("country_id", "required", "country_id is required.");
+            Ok(0)
+        }
+    }
+}
+
 async fn validate_practitioner_ref(
     pool: &SqlitePool,
     user_id: i64,
@@ -401,7 +422,7 @@ async fn validate_practitioner_ref(
 async fn validate_patient_input(
     pool: &SqlitePool,
     user_id: i64,
-    input: PatientInput,
+    input: &PatientInput,
 ) -> Result<ValidatedPatient, AppError> {
     let mut v = ValidationBuilder::new();
 
@@ -427,30 +448,7 @@ async fn validate_patient_input(
     );
     let note = v.optional_max_len("note", input.note.as_deref(), 5000);
 
-    let country_id = match input.country_id {
-        Some(id) if id > 0 => {
-            let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM countries WHERE id = ?")
-                .bind(id)
-                .fetch_optional(pool)
-                .await
-                .map_err(|e| AppError::message(format!("Failed to verify country: {e}")))?;
-            if exists.is_none() {
-                v.push(
-                    "country_id",
-                    "invalid_country",
-                    "Selected country is invalid.",
-                );
-                0
-            } else {
-                id
-            }
-        }
-        _ => {
-            v.push("country_id", "required", "country_id is required.");
-            0
-        }
-    };
-
+    let country_id = validate_country_ref(pool, input.country_id, &mut v).await?;
     let family_doctor_id = validate_practitioner_ref(
         pool,
         user_id,
@@ -517,7 +515,7 @@ pub async fn create_patient_inner(
     user_id: i64,
     input: PatientInput,
 ) -> Result<PatientView, AppError> {
-    let data = validate_patient_input(pool, user_id, input).await?;
+    let data = validate_patient_input(pool, user_id, &input).await?;
     let now = now_rails_timestamp();
 
     let res = sqlx::query(
@@ -562,7 +560,7 @@ pub async fn update_patient_inner(
     input: PatientInput,
 ) -> Result<PatientView, AppError> {
     let _existing = get_patient_inner(pool, user_id, id).await?;
-    let data = validate_patient_input(pool, user_id, input).await?;
+    let data = validate_patient_input(pool, user_id, &input).await?;
     let now = now_rails_timestamp();
 
     sqlx::query(
@@ -692,420 +690,4 @@ pub async fn list_practitioner_options_inner(
     .fetch_all(pool)
     .await
     .map_err(|e| AppError::message(format!("Failed to list practitioner options: {e}")))
-}
-
-fn decode_google_contacts_csv_bytes(bytes: &[u8]) -> Result<String, AppError> {
-    if bytes.is_empty() {
-        return Err(AppError::message("Selected CSV file is empty."));
-    }
-
-    let text = if bytes.starts_with(&[0xFF, 0xFE]) {
-        let (decoded, _, _) = encoding_rs::UTF_16LE.decode(&bytes[2..]);
-        decoded.into_owned()
-    } else if bytes.starts_with(&[0xFE, 0xFF]) {
-        let (decoded, _, _) = encoding_rs::UTF_16BE.decode(&bytes[2..]);
-        decoded.into_owned()
-    } else if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        let (decoded, _, had_errors) = encoding_rs::UTF_8.decode(&bytes[3..]);
-        if had_errors {
-            return Err(AppError::message("CSV file is not valid UTF-8."));
-        }
-        decoded.into_owned()
-    } else if bytes.len() >= 2 && bytes.len().is_multiple_of(2) && bytes[1] == 0 {
-        let (decoded, _, _) = encoding_rs::UTF_16LE.decode(bytes);
-        decoded.into_owned()
-    } else {
-        let (decoded, _, had_errors) = encoding_rs::UTF_8.decode(bytes);
-        if !had_errors {
-            decoded.into_owned()
-        } else {
-            let (fallback, _, _) = encoding_rs::WINDOWS_1252.decode(bytes);
-            fallback.into_owned()
-        }
-    };
-
-    Ok(text)
-}
-
-pub async fn import_patients_csv_inner(
-    pool: &SqlitePool,
-    user_id: i64,
-    path: &Path,
-) -> Result<ImportPatientsResult, AppError> {
-    if !path.exists() || !path.is_file() {
-        return Err(AppError::message("Selected CSV file does not exist."));
-    }
-
-    let bytes =
-        fs::read(path).map_err(|e| AppError::message(format!("Failed to read CSV file: {e}")))?;
-    let decoded = decode_google_contacts_csv_bytes(&bytes)?;
-
-    let mut reader = csv::ReaderBuilder::new()
-        .has_headers(true)
-        .flexible(true)
-        .from_reader(decoded.as_bytes());
-
-    let headers = reader
-        .headers()
-        .map_err(|e| AppError::message(format!("Failed to parse CSV headers: {e}")))?
-        .clone();
-
-    let header_map: HashMap<&str, usize> = headers
-        .iter()
-        .enumerate()
-        .map(|(i, h)| (h.trim(), i))
-        .collect();
-
-    if !header_map.contains_key("Family Name") {
-        return Err(AppError::message(
-            "Invalid Google Contacts CSV: missing 'Family Name' column.",
-        ));
-    }
-
-    let mut total_rows: i64 = 0;
-    let mut imported_count: i64 = 0;
-    let mut skipped_count: i64 = 0;
-
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(|e| AppError::message(format!("Failed to begin import transaction: {e}")))?;
-
-    let now = now_rails_timestamp();
-
-    for result in reader.records() {
-        let record =
-            result.map_err(|e| AppError::message(format!("Failed to parse CSV row: {e}")))?;
-        total_rows += 1;
-
-        let raw_col = |name: &str| -> Option<String> {
-            let idx = *header_map.get(name)?;
-            let val = record.get(idx)?.trim();
-            if val.is_empty() {
-                None
-            } else {
-                Some(val.to_string())
-            }
-        };
-
-        let Some(raw_last_name) = raw_col("Family Name") else {
-            skipped_count += 1;
-            continue;
-        };
-
-        let raw_first_name = raw_col("Given Name");
-        let raw_phone = raw_col("Phone 1 - Value");
-
-        let last_name_escaped = escape_html_rails(&titlecase_words(&raw_last_name));
-        let first_name_escaped = raw_first_name
-            .as_deref()
-            .map(|s| escape_html_rails(&titlecase_words(s)));
-        let phone_escaped = raw_phone.as_deref().map(escape_html_rails);
-
-        // Deduplicate on (user_id, last_name, first_name, phone) matching both raw and escaped forms.
-        let exists: Option<i64> = sqlx::query_scalar(
-            "SELECT id FROM patients WHERE user_id = ?
-             AND (LOWER(COALESCE(last_name, '')) = LOWER(?) OR LOWER(COALESCE(last_name, '')) = LOWER(?))
-             AND (LOWER(COALESCE(first_name, '')) = LOWER(?) OR LOWER(COALESCE(first_name, '')) = LOWER(?))
-             AND (LOWER(COALESCE(phone, '')) = LOWER(?) OR LOWER(COALESCE(phone, '')) = LOWER(?))
-             LIMIT 1",
-        )
-        .bind(user_id)
-        .bind(&last_name_escaped)
-        .bind(&raw_last_name)
-        .bind(first_name_escaped.as_deref().unwrap_or(""))
-        .bind(raw_first_name.as_deref().unwrap_or(""))
-        .bind(phone_escaped.as_deref().unwrap_or(""))
-        .bind(raw_phone.as_deref().unwrap_or(""))
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(|e| AppError::message(format!("Failed to check duplicate patient: {e}")))?;
-
-        if exists.is_some() {
-            skipped_count += 1;
-            continue;
-        }
-
-        let birthdate = raw_col("Birthday").map(|s| escape_html_rails(&s));
-        let profession = raw_col("Occupation").map(|s| escape_html_rails(&s));
-        let email = raw_col("E-mail 1 - Value").map(|s| escape_html_rails(&s));
-        let mobile_phone = raw_col("Phone 2 - Value").map(|s| escape_html_rails(&s));
-        let address =
-            raw_col("Address 1 - Street").map(|s| escape_html_rails(&titlecase_words(&s)));
-        let postal_code = raw_col("Address 1 - Postal Code").map(|s| escape_html_rails(&s));
-        let city = raw_col("Address 1 - City").map(|s| escape_html_rails(&titlecase_words(&s)));
-        let note = raw_col("Notes").map(|s| escape_html_rails(&s));
-
-        sqlx::query(
-            "INSERT INTO patients (user_id, first_name, last_name, birthdate, profession, email, phone, mobile_phone, address, postal_code, city, note, diabetic, universal_healthcare_coverage, long_duration_disease, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'f', 'f', 'f', ?, ?)",
-        )
-        .bind(user_id)
-        .bind(&first_name_escaped)
-        .bind(&last_name_escaped)
-        .bind(&birthdate)
-        .bind(&profession)
-        .bind(&email)
-        .bind(&phone_escaped)
-        .bind(&mobile_phone)
-        .bind(&address)
-        .bind(&postal_code)
-        .bind(&city)
-        .bind(&note)
-        .bind(&now)
-        .bind(&now)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| AppError::message(format!("Failed to insert imported patient: {e}")))?;
-
-        imported_count += 1;
-    }
-
-    tx.commit()
-        .await
-        .map_err(|e| AppError::message(format!("Failed to commit import transaction: {e}")))?;
-
-    Ok(ImportPatientsResult {
-        imported_count,
-        skipped_count,
-        total_rows,
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::commands::practitioners::{create_practitioner_inner, PractitionerInput};
-    use crate::db::{initialize_empty_schema_and_seed, resolve_active_user};
-    use sqlx::sqlite::SqlitePoolOptions;
-    use tempfile::NamedTempFile;
-
-    fn sample_patient(first_name: Option<&str>, last_name: &str) -> PatientInput {
-        PatientInput {
-            first_name: first_name.map(str::to_string),
-            last_name: last_name.to_string(),
-            birthdate: Some("1985-04-12".to_string()),
-            profession: Some("Architect".to_string()),
-            phone: Some("0142000001".to_string()),
-            mobile_phone: Some("0600000001".to_string()),
-            email: Some("patient@example.fr".to_string()),
-            address: Some("12 rue de la paix".to_string()),
-            postal_code: Some("75002".to_string()),
-            city: "paris".to_string(),
-            country_id: Some(75),
-            national_insurance_number: Some("1850475123456".to_string()),
-            family_doctor_id: None,
-            physical_therapists_id: None,
-            osteopath_id: None,
-            legal_guardian_id: None,
-            note: Some("Allergy check".to_string()),
-            diabetic: false,
-            universal_healthcare_coverage: false,
-            long_duration_disease: false,
-            diabete_network_id: None,
-            pod_grade: None,
-        }
-    }
-
-    #[tokio::test]
-    async fn crud_titlecase_filters_pagination_and_delete_guard_for_patients() {
-        let pool = SqlitePoolOptions::new()
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        initialize_empty_schema_and_seed(&pool).await.unwrap();
-        let (user, _) = resolve_active_user(&pool, None).await.unwrap();
-
-        // Validation rejects short last_name/city, missing country, and invalid pod_grade
-        let mut bad = sample_patient(Some("jean"), "A");
-        bad.city = "P".to_string();
-        bad.country_id = None;
-        bad.pod_grade = Some(4);
-        let err = create_patient_inner(&pool, user.id, bad).await.unwrap_err();
-        let fields = err.validation_errors().unwrap();
-        assert!(fields
-            .iter()
-            .any(|f| f.field == "last_name" && f.code == "too_short"));
-        assert!(fields
-            .iter()
-            .any(|f| f.field == "city" && f.code == "too_short"));
-        assert!(fields
-            .iter()
-            .any(|f| f.field == "country_id" && f.code == "required"));
-        assert!(fields
-            .iter()
-            .any(|f| f.field == "pod_grade" && f.code == "invalid_pod_grade"));
-
-        // Create practitioner for family_doctor_id
-        let doc = create_practitioner_inner(
-            &pool,
-            user.id,
-            PractitionerInput {
-                speciality_id: Some(1),
-                first_name: "Marc".to_string(),
-                last_name: "House".to_string(),
-                phone: None,
-                mobile_phone: None,
-                email: None,
-                address: "1 Rue Santé".to_string(),
-                postal_code: "69001".to_string(),
-                city: "Lyon".to_string(),
-                country_id: Some(75),
-                note: None,
-            },
-        )
-        .await
-        .unwrap();
-
-        let mut p1 = sample_patient(Some("jean-luc"), "picard");
-        p1.diabetic = true;
-        p1.family_doctor_id = Some(doc.id);
-        let created = create_patient_inner(&pool, user.id, p1).await.unwrap();
-        assert_eq!(created.first_name.as_deref(), Some("Jean-Luc"));
-        assert_eq!(created.last_name.as_deref(), Some("Picard"));
-        assert_eq!(created.address.as_deref(), Some("12 Rue De La Paix"));
-        assert_eq!(created.city.as_deref(), Some("Paris"));
-        assert_eq!(
-            created.family_doctor_label.as_deref(),
-            Some("Marc House (Lyon)")
-        );
-
-        let mut p2 = sample_patient(Some("marie"), "curie");
-        p2.phone = Some("0199999999".to_string());
-        p2.mobile_phone = Some("0788888888".to_string());
-        let p2_created = create_patient_inner(&pool, user.id, p2).await.unwrap();
-
-        // Filter by diabetic
-        let diabetic_only = list_patients_inner(
-            &pool,
-            user.id,
-            PatientFilter {
-                diabetic: Some(true),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(diabetic_only.total, 2);
-        assert_eq!(diabetic_only.filtered_total, 1);
-        assert_eq!(diabetic_only.items[0].id, created.id);
-
-        // Filter by phone OR mobile_phone
-        let by_mobile = list_patients_inner(
-            &pool,
-            user.id,
-            PatientFilter {
-                phone: Some("078888".to_string()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(by_mobile.filtered_total, 1);
-        assert_eq!(by_mobile.items[0].id, p2_created.id);
-
-        // Pagination with per_page = All (10_000_000) and per_page = 1
-        let per_one = list_patients_inner(
-            &pool,
-            user.id,
-            PatientFilter {
-                page: Some(2),
-                per_page: Some(1),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(per_one.items.len(), 1);
-        assert_eq!(per_one.page, 2);
-
-        // Finder autocomplete
-        let found = finder_patients_inner(&pool, user.id, "pic", None)
-            .await
-            .unwrap();
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].label, "Jean-Luc Picard (Paris)");
-
-        // Block delete when patient has a treatment
-        sqlx::query(
-            "INSERT INTO medical_treatments (user_id, patient_id, status) VALUES (?, ?, 0)",
-        )
-        .bind(user.id)
-        .bind(created.id)
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        let blocked = delete_patient_inner(&pool, user.id, created.id)
-            .await
-            .unwrap_err();
-        assert!(matches!(
-            blocked,
-            AppError::Blocked { ref code, .. } if code == "patient_has_treatments"
-        ));
-
-        // Delete works when treatments_count == 0
-        delete_patient_inner(&pool, user.id, p2_created.id)
-            .await
-            .unwrap();
-        let remaining = list_patients_inner(&pool, user.id, PatientFilter::default())
-            .await
-            .unwrap();
-        assert_eq!(remaining.total, 1);
-    }
-
-    #[tokio::test]
-    async fn imports_utf16le_bom_google_contacts_csv_with_escaping_and_deduplication() {
-        let pool = SqlitePoolOptions::new()
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        initialize_empty_schema_and_seed(&pool).await.unwrap();
-        let (user, _) = resolve_active_user(&pool, None).await.unwrap();
-
-        let csv_content = concat!(
-            "Given Name,Family Name,Birthday,Occupation,E-mail 1 - Value,Phone 1 - Value,Phone 2 - Value,Address 1 - Street,Address 1 - Postal Code,Address 1 - City,Notes\n",
-            "jean & luc,o'connor,1980-02-01,Engineer,jean@test.fr,0102030405,0602030405,5 <rue> victor,75001,paris,\"Note with \"\"quotes\"\"\"\n",
-            ",MissingFamily,,Teacher,,0100000000,,,,,\n",
-            "NoFamily,,,,,,,,,,\n"
-        );
-
-        let mut utf16_bytes = vec![0xFFu8, 0xFEu8];
-        for unit in csv_content.encode_utf16() {
-            utf16_bytes.extend_from_slice(&unit.to_le_bytes());
-        }
-
-        let tmp = NamedTempFile::new().unwrap();
-        fs::write(tmp.path(), &utf16_bytes).unwrap();
-
-        let first_run = import_patients_csv_inner(&pool, user.id, tmp.path())
-            .await
-            .unwrap();
-        assert_eq!(first_run.total_rows, 3);
-        assert_eq!(first_run.imported_count, 2);
-        assert_eq!(first_run.skipped_count, 1);
-
-        let listed = list_patients_inner(&pool, user.id, PatientFilter::default())
-            .await
-            .unwrap();
-        assert_eq!(listed.total, 2);
-
-        let jean = listed
-            .items
-            .iter()
-            .find(|p| p.phone.as_deref() == Some("0102030405"))
-            .unwrap();
-        assert_eq!(jean.first_name.as_deref(), Some("Jean &amp; Luc"));
-        assert_eq!(jean.last_name.as_deref(), Some("O&#39;Connor"));
-        assert_eq!(jean.address.as_deref(), Some("5 &lt;Rue&gt; Victor"));
-        assert_eq!(jean.city.as_deref(), Some("Paris"));
-        assert_eq!(jean.note.as_deref(), Some("Note with &quot;quotes&quot;"));
-
-        // Re-importing the exact same file deduplicates all rows
-        let second_run = import_patients_csv_inner(&pool, user.id, tmp.path())
-            .await
-            .unwrap();
-        assert_eq!(second_run.total_rows, 3);
-        assert_eq!(second_run.imported_count, 0);
-        assert_eq!(second_run.skipped_count, 3);
-    }
 }

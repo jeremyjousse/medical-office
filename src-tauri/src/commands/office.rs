@@ -83,7 +83,10 @@ pub async fn get_office_signature(
     state: State<'_, AppState>,
 ) -> Result<OfficeSignatureView, AppError> {
     let (_, _, office) = state.require_active_context().await?;
-    Ok(build_office_signature_view(&state.app_data_dir, &office))
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || build_office_signature_view(&dir, &office))
+        .await
+        .map_err(|e| AppError::message(format!("Failed to inspect office signature: {e}")))
 }
 
 #[tauri::command]
@@ -109,6 +112,7 @@ pub async fn remove_office_signature(
     remove_office_signature_inner(&pool, &state.app_data_dir, office.id).await
 }
 
+#[must_use]
 pub fn office_signature_dir(app_data_dir: &Path, office_id: i64) -> PathBuf {
     app_data_dir
         .join("uploads")
@@ -116,6 +120,7 @@ pub fn office_signature_dir(app_data_dir: &Path, office_id: i64) -> PathBuf {
         .join(office_id.to_string())
 }
 
+#[must_use]
 pub fn build_office_signature_view(app_data_dir: &Path, office: &Office) -> OfficeSignatureView {
     let safe_filename = office
         .signature_file
@@ -140,6 +145,7 @@ pub fn build_office_signature_view(app_data_dir: &Path, office: &Office) -> Offi
     }
 }
 
+#[must_use]
 pub fn load_office_signature_for_pdf(
     app_data_dir: &Path,
     office: &Office,
@@ -147,6 +153,17 @@ pub fn load_office_signature_for_pdf(
     let view = build_office_signature_view(app_data_dir, office);
     let path = view.signature_path.filter(|_| view.signature_exists)?;
     load_signature_image_from_path(Path::new(&path)).ok()
+}
+
+pub(crate) async fn load_office_signature_async(
+    app_data_dir: &Path,
+    office: &Office,
+) -> Result<Option<PdfSignatureImage>, AppError> {
+    let dir = app_data_dir.to_path_buf();
+    let office_owned = office.clone();
+    tauri::async_runtime::spawn_blocking(move || load_office_signature_for_pdf(&dir, &office_owned))
+        .await
+        .map_err(|e| AppError::message(format!("Failed to load office signature: {e}")))
 }
 
 pub async fn get_home_summary_inner(
@@ -197,11 +214,26 @@ fn validate_optional_11_digits(
     Some(digits)
 }
 
-pub async fn update_office_inner(
+struct ValidatedOffice {
+    name: String,
+    address: String,
+    postal_code: String,
+    city: String,
+    country_id: Option<i64>,
+    phone: String,
+    website: Option<String>,
+    email: String,
+    practitioner_last_name: Option<String>,
+    practitioner_first_name: Option<String>,
+    practitioner_title: Option<String>,
+    adeli_number: Option<String>,
+    rpps_number: Option<String>,
+}
+
+async fn validate_office_input(
     pool: &SqlitePool,
-    office_id: i64,
-    input: OfficeInput,
-) -> Result<Office, AppError> {
+    input: &OfficeInput,
+) -> Result<ValidatedOffice, AppError> {
     let mut v = ValidationBuilder::new();
     let name = v.required_len("name", &input.name, 2, 255);
     let address = v.required_len("address", &input.address, 2, 255);
@@ -277,24 +309,46 @@ pub async fn update_office_inner(
     };
 
     v.finish()?;
+    Ok(ValidatedOffice {
+        name,
+        address,
+        postal_code,
+        city,
+        country_id,
+        phone,
+        website,
+        email,
+        practitioner_last_name,
+        practitioner_first_name,
+        practitioner_title,
+        adeli_number,
+        rpps_number,
+    })
+}
 
+pub async fn update_office_inner(
+    pool: &SqlitePool,
+    office_id: i64,
+    input: OfficeInput,
+) -> Result<Office, AppError> {
+    let data = validate_office_input(pool, &input).await?;
     let now = now_rails_timestamp();
     let rows_affected = sqlx::query(
         "UPDATE offices SET name = ?, address = ?, postal_code = ?, city = ?, country_id = ?, phone = ?, website = ?, email = ?, practitioner_last_name = ?, practitioner_first_name = ?, practitioner_title = ?, adeli_number = ?, rpps_number = ?, updated_at = ? WHERE id = ?",
     )
-    .bind(&name)
-    .bind(&address)
-    .bind(&postal_code)
-    .bind(&city)
-    .bind(country_id)
-    .bind(&phone)
-    .bind(&website)
-    .bind(&email)
-    .bind(&practitioner_last_name)
-    .bind(&practitioner_first_name)
-    .bind(&practitioner_title)
-    .bind(&adeli_number)
-    .bind(&rpps_number)
+    .bind(&data.name)
+    .bind(&data.address)
+    .bind(&data.postal_code)
+    .bind(&data.city)
+    .bind(data.country_id)
+    .bind(&data.phone)
+    .bind(&data.website)
+    .bind(&data.email)
+    .bind(&data.practitioner_last_name)
+    .bind(&data.practitioner_first_name)
+    .bind(&data.practitioner_title)
+    .bind(&data.adeli_number)
+    .bind(&data.rpps_number)
     .bind(&now)
     .bind(office_id)
     .execute(pool)
@@ -313,16 +367,29 @@ pub async fn update_office_inner(
         .map_err(|e| AppError::message(format!("Failed to fetch updated office: {e}")))
 }
 
+async fn rollback_signature_upload(
+    target_dir: PathBuf,
+    filename: String,
+    backup_path: Option<PathBuf>,
+) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let dest = target_dir.join(&filename);
+        let _ = fs::remove_file(&dest);
+        if let Some(backup) = backup_path {
+            if backup.exists() {
+                let _ = fs::rename(&backup, &dest);
+            }
+        }
+    })
+    .await;
+}
+
 pub async fn upload_office_signature_inner(
     pool: &SqlitePool,
     app_data_dir: &Path,
     office_id: i64,
     source_path: &Path,
 ) -> Result<OfficeSignatureView, AppError> {
-    if !source_path.exists() || !source_path.is_file() {
-        return Err(AppError::message("Selected signature file does not exist."));
-    }
-
     let (filename, _) =
         sanitize_upload_filename_with_allowed(source_path, ALLOWED_SIGNATURE_EXTENSIONS)?;
     let target_dir = office_signature_dir(app_data_dir, office_id);
@@ -330,56 +397,92 @@ pub async fn upload_office_signature_inner(
     let target_dir_clone = target_dir.clone();
     let filename_clone = filename.clone();
 
-    tauri::async_runtime::spawn_blocking(move || -> Result<(), AppError> {
-        let decoded = ImageReader::open(&src_owned)
-            .map_err(|e| AppError::message(format!("Failed to read signature image: {e}")))?
-            .with_guessed_format()
-            .map_err(|e| AppError::message(format!("Failed to detect signature format: {e}")))?
-            .decode()
-            .map_err(|e| AppError::message(format!("Invalid or corrupted signature image: {e}")))?;
-        if decoded.width() == 0 || decoded.height() == 0 {
-            return Err(AppError::message("Signature image has zero dimensions."));
-        }
-
-        if target_dir_clone.exists() {
-            let entries = fs::read_dir(&target_dir_clone).map_err(|e| {
-                AppError::message(format!("Failed to inspect signature directory: {e}"))
-            })?;
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_file() {
-                    let _ = fs::remove_file(path);
-                }
+    let backup_path =
+        tauri::async_runtime::spawn_blocking(move || -> Result<Option<PathBuf>, AppError> {
+            if !src_owned.exists() || !src_owned.is_file() {
+                return Err(AppError::message("Selected signature file does not exist."));
             }
-        } else {
+            let decoded = ImageReader::open(&src_owned)
+                .map_err(|e| AppError::message(format!("Failed to read signature image: {e}")))?
+                .with_guessed_format()
+                .map_err(|e| AppError::message(format!("Failed to detect signature format: {e}")))?
+                .decode()
+                .map_err(|e| {
+                    AppError::message(format!("Invalid or corrupted signature image: {e}"))
+                })?;
+            if decoded.width() == 0 || decoded.height() == 0 {
+                return Err(AppError::message("Signature image has zero dimensions."));
+            }
+
             fs::create_dir_all(&target_dir_clone).map_err(|e| {
                 AppError::message(format!("Failed to create signature directory: {e}"))
             })?;
-        }
 
-        let dest = target_dir_clone.join(&filename_clone);
-        fs::copy(&src_owned, &dest)
-            .map_err(|e| AppError::message(format!("Failed to copy signature file: {e}")))?;
-        Ok(())
-    })
-    .await
-    .map_err(|e| AppError::message(format!("Signature upload task failed: {e}")))??;
+            let dest = target_dir_clone.join(&filename_clone);
+            let backup = if dest.exists() {
+                let backup_file = target_dir_clone.join(format!(".backup_{filename_clone}"));
+                fs::rename(&dest, &backup_file).map_err(|e| {
+                    AppError::message(format!("Failed to stage existing signature file: {e}"))
+                })?;
+                Some(backup_file)
+            } else {
+                None
+            };
+
+            if let Err(e) = fs::copy(&src_owned, &dest) {
+                if let Some(ref b) = backup {
+                    let _ = fs::rename(b, &dest);
+                }
+                return Err(AppError::message(format!(
+                    "Failed to copy signature file: {e}"
+                )));
+            }
+            Ok(backup)
+        })
+        .await
+        .map_err(|e| AppError::message(format!("Signature upload task failed: {e}")))??;
 
     let now = now_rails_timestamp();
-    let rows_affected =
+    let update_res =
         sqlx::query("UPDATE offices SET signature_file = ?, updated_at = ? WHERE id = ?")
             .bind(&filename)
             .bind(&now)
             .bind(office_id)
             .execute(pool)
-            .await
-            .map_err(|e| AppError::message(format!("Failed to save office signature: {e}")))?
-            .rows_affected();
+            .await;
+
+    let rows_affected = match update_res {
+        Ok(res) => res.rows_affected(),
+        Err(e) => {
+            rollback_signature_upload(target_dir, filename, backup_path).await;
+            return Err(AppError::message(format!(
+                "Failed to save office signature: {e}"
+            )));
+        }
+    };
 
     if rows_affected == 0 {
-        let _ = fs::remove_file(target_dir.join(&filename));
+        rollback_signature_upload(target_dir, filename, backup_path).await;
         return Err(AppError::not_found("Office not found."));
     }
+
+    // Only delete prior signature files (and any staging backup) after the DB update succeeded.
+    let cleanup_dir = target_dir.clone();
+    let keep_filename = filename.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Ok(entries) = fs::read_dir(&cleanup_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file()
+                    && path.file_name().and_then(|n| n.to_str()) != Some(keep_filename.as_str())
+                {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
+    })
+    .await
+    .map_err(|e| AppError::message(format!("Signature cleanup task failed: {e}")))?;
 
     let office = sqlx::query_as::<_, Office>(OFFICE_BY_ID_SQL)
         .bind(office_id)
@@ -387,7 +490,10 @@ pub async fn upload_office_signature_inner(
         .await
         .map_err(|e| AppError::message(format!("Failed to fetch office: {e}")))?;
 
-    Ok(build_office_signature_view(app_data_dir, &office))
+    let dir = app_data_dir.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || build_office_signature_view(&dir, &office))
+        .await
+        .map_err(|e| AppError::message(format!("Failed to inspect office signature: {e}")))
 }
 
 pub async fn remove_office_signature_inner(
@@ -428,17 +534,15 @@ pub async fn remove_office_signature_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{initialize_empty_schema_and_seed, resolve_active_user};
-    use sqlx::sqlite::SqlitePoolOptions;
+    use crate::test_support::setup_test_db;
 
     #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Covers office validation, update, signature upload/rollback, and home summary"
+    )]
     async fn validates_and_updates_office_and_counts_unpaid_treatments() {
-        let pool = SqlitePoolOptions::new()
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        initialize_empty_schema_and_seed(&pool).await.unwrap();
-        let (user, office) = resolve_active_user(&pool, None).await.unwrap();
+        let (pool, user, office) = setup_test_db().await;
 
         let summary = get_home_summary_inner(&pool, user.id, office.clone())
             .await
@@ -463,7 +567,7 @@ mod tests {
             office.id,
             OfficeInput {
                 name: "A".to_string(),
-                address: "".to_string(),
+                address: String::new(),
                 postal_code: "75001".to_string(),
                 city: "Paris".to_string(),
                 country_id: None,
@@ -560,5 +664,40 @@ mod tests {
 
         let countries = list_countries_inner(&pool).await.unwrap();
         assert_eq!(countries.len(), 251);
+    }
+
+    #[tokio::test]
+    async fn upload_signature_preserves_prior_file_when_office_update_fails() {
+        let (pool, _, office) = setup_test_db().await;
+        let tmp = tempfile::TempDir::new().unwrap();
+
+        let sig1 = tmp.path().join("first.png");
+        image::DynamicImage::ImageRgba8(image::ImageBuffer::from_pixel(
+            20,
+            10,
+            image::Rgba([0, 0, 0, 128]),
+        ))
+        .save_with_format(&sig1, image::ImageFormat::Png)
+        .unwrap();
+
+        upload_office_signature_inner(&pool, tmp.path(), office.id, &sig1)
+            .await
+            .unwrap();
+
+        // Attempt upload for a non-existent office id sharing the same directory check -> fails on UPDATE
+        let nonexistent_office = 999_999;
+        let existing_dir = office_signature_dir(tmp.path(), nonexistent_office);
+        fs::create_dir_all(&existing_dir).unwrap();
+        let prior_file = existing_dir.join("prior.png");
+        fs::write(&prior_file, b"prior-signature").unwrap();
+
+        let sig2 = tmp.path().join("second.png");
+        fs::copy(&sig1, &sig2).unwrap();
+        let err = upload_office_signature_inner(&pool, tmp.path(), nonexistent_office, &sig2)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, AppError::NotFound { .. }));
+        assert!(prior_file.is_file());
+        assert!(!existing_dir.join("second.png").exists());
     }
 }

@@ -2,13 +2,14 @@ use crate::db::AppState;
 use crate::error::{escape_like_pattern, AppError, ValidationBuilder};
 use crate::models::{
     from_cents, normalize_pagination, now_rails_timestamp, to_cents, MedicalTreatmentType,
-    PaginatedResult,
+    PaginatedResult, DEFAULT_PER_PAGE,
 };
 use serde::Deserialize;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use tauri::State;
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct TreatmentTypeFilter {
     pub page: Option<i64>,
     pub per_page: Option<i64>,
@@ -16,6 +17,7 @@ pub struct TreatmentTypeFilter {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TreatmentTypeInput {
     pub name: String,
     pub price: Option<f64>,
@@ -69,7 +71,8 @@ pub async fn list_treatment_types_inner(
     user_id: i64,
     filter: TreatmentTypeFilter,
 ) -> Result<PaginatedResult<MedicalTreatmentType>, AppError> {
-    let (page, per_page, offset) = normalize_pagination(filter.page, filter.per_page);
+    let (page, per_page, offset) =
+        normalize_pagination(filter.page, filter.per_page, DEFAULT_PER_PAGE, 100);
 
     let total: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM medical_treatment_types WHERE user_id = ?")
@@ -140,7 +143,7 @@ pub async fn get_treatment_type_inner(
     .ok_or_else(|| AppError::not_found(format!("Medical treatment type {id} not found.")))
 }
 
-fn validate_treatment_type_input(input: TreatmentTypeInput) -> Result<(String, f64), AppError> {
+fn validate_treatment_type_input(input: &TreatmentTypeInput) -> Result<(String, f64), AppError> {
     let mut v = ValidationBuilder::new();
     let name = v.required_len("name", &input.name, 2, 255);
 
@@ -169,7 +172,7 @@ pub async fn create_treatment_type_inner(
     user_id: i64,
     input: TreatmentTypeInput,
 ) -> Result<MedicalTreatmentType, AppError> {
-    let (name, price) = validate_treatment_type_input(input)?;
+    let (name, price) = validate_treatment_type_input(&input)?;
     let now = now_rails_timestamp();
 
     let res = sqlx::query(
@@ -194,7 +197,7 @@ pub async fn update_treatment_type_inner(
     input: TreatmentTypeInput,
 ) -> Result<MedicalTreatmentType, AppError> {
     let _existing = get_treatment_type_inner(pool, user_id, id).await?;
-    let (name, price) = validate_treatment_type_input(input)?;
+    let (name, price) = validate_treatment_type_input(&input)?;
     let now = now_rails_timestamp();
 
     sqlx::query(
@@ -248,17 +251,11 @@ pub async fn delete_treatment_type_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{initialize_empty_schema_and_seed, resolve_active_user};
-    use sqlx::sqlite::SqlitePoolOptions;
+    use crate::test_support::setup_test_db;
 
     #[tokio::test]
     async fn crud_and_restrict_delete_for_treatment_types() {
-        let pool = SqlitePoolOptions::new()
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        initialize_empty_schema_and_seed(&pool).await.unwrap();
-        let (user, _) = resolve_active_user(&pool, None).await.unwrap();
+        let (pool, user, _) = setup_test_db().await;
 
         // Validation error
         let err = create_treatment_type_inner(

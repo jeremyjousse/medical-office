@@ -26,6 +26,7 @@ pub enum PdfLocale {
 }
 
 impl PdfLocale {
+    #[must_use]
     pub fn from_opt(raw: Option<&str>) -> Self {
         match raw.map(str::trim) {
             Some(s) if s.eq_ignore_ascii_case("fr") => Self::Fr,
@@ -34,14 +35,22 @@ impl PdfLocale {
     }
 }
 
-/// Encode a UTF-8 string into Windows-1252 (PDF WinAnsiEncoding) bytes without HTML entity fallbacks.
+/// Encode a UTF-8 string into Windows-1252 (`PDF WinAnsiEncoding`) bytes without HTML entity fallbacks.
+#[must_use]
 pub fn encode_winansi(s: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(s.len());
     for ch in s.chars() {
         let code = ch as u32;
         let byte = match ch {
-            '\u{0020}'..='\u{007E}' => code as u8,
-            '\u{00A0}'..='\u{00FF}' => code as u8,
+            '\u{0020}'..='\u{007E}' | '\u{00A0}'..='\u{00FF}' => {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "Matched Unicode scalar ranges 0x20..=0x7E and 0xA0..=0xFF fit in u8"
+                )]
+                {
+                    code as u8
+                }
+            }
             '\u{20AC}' => 0x80, // €
             '\u{201A}' => 0x82, // ‚
             '\u{0192}' => 0x83, // ƒ
@@ -92,42 +101,30 @@ pub(super) fn to_pdf_hex(s: &str) -> String {
 
 fn winansi_glyph_width(byte: u8, bold: bool) -> u16 {
     let ascii = match byte {
-        0x80 => b'E',
         0x85 => b'M',
-        0x8A => b'S',
-        0x8C => b'W',
+        0x8A | 0x9A | 0xDF => b's',
+        0x8C | 0x9C | 0xC6 | 0xE6 => b'w',
         0x8E => b'Z',
         0x91 | 0x92 => b'\'',
         0x93 | 0x94 => b'"',
-        0x95 => b'o',
-        0x96 => b'n',
+        0x95 | 0xAB | 0xBB | 0xF2..=0xF6 | 0xF8 => b'o',
         0x97 => return 1000,
-        0x9A => b's',
-        0x9C => b'w',
         0x9E => b'z',
-        0x9F => b'Y',
-        0xA0 => b' ',
-        0xAB | 0xBB => b'o',
-        0xB0 => b' ',
+        0x9F | 0xDD => b'Y',
+        0xA0 | 0xB0 => b' ',
         0xB7 => b'.',
         0xC0..=0xC5 => b'A',
-        0xC6 => b'W',
         0xC7 => b'C',
-        0xC8..=0xCB => b'E',
+        0x80 | 0xC8..=0xCB => b'E',
         0xCC..=0xCF => b'I',
         0xD0 => b'D',
         0xD1 => b'N',
         0xD2..=0xD6 | 0xD8 => b'O',
         0xD9..=0xDC => b'U',
-        0xDD => b'Y',
-        0xDF => b's',
         0xE0..=0xE5 => b'a',
-        0xE6 => b'w',
         0xE7 => b'c',
         0xE8..=0xEB => b'e',
         0xEC..=0xEF => b'i',
-        0xF1 => b'n',
-        0xF2..=0xF6 | 0xF8 => b'o',
         0xF9..=0xFC => b'u',
         0xFD | 0xFF => b'y',
         0x20..=0x7E => byte,
@@ -141,18 +138,6 @@ fn winansi_glyph_width(byte: u8, bold: bool) -> u16 {
             b'(' | b')' | b'-' | b':' | b'[' | b']' | b'f' | b't' => 333,
             b'r' => 389,
             b'"' => 474,
-            b'#'
-            | b'$'
-            | b'0'..=b'9'
-            | b'?'
-            | b'c'
-            | b'g'
-            | b'k'
-            | b's'
-            | b'v'
-            | b'x'
-            | b'y'
-            | b'z' => 556,
             b'+' | b'<' | b'=' | b'>' | b'~' => 584,
             b'E' | b'F' | b'J' | b'L' | b'S' | b'T' | b'Z' | b'a' | b'b' | b'd' | b'e' | b'h'
             | b'n' | b'o' | b'p' | b'q' | b'u' => 611,
@@ -177,23 +162,6 @@ fn winansi_glyph_width(byte: u8, bold: bool) -> u16 {
             b'*' => 389,
             b'^' => 469,
             b'J' | b'c' | b'k' | b's' | b'v' | b'x' | b'y' | b'z' => 500,
-            b'#'
-            | b'$'
-            | b'0'..=b'9'
-            | b'?'
-            | b'L'
-            | b'_'
-            | b'a'
-            | b'b'
-            | b'd'
-            | b'e'
-            | b'g'
-            | b'h'
-            | b'n'
-            | b'o'
-            | b'p'
-            | b'q'
-            | b'u' => 556,
             b'+' | b'<' | b'=' | b'>' | b'~' => 584,
             b'F' | b'T' | b'Z' => 611,
             b'&' | b'A' | b'B' | b'E' | b'K' | b'P' | b'S' | b'V' | b'X' | b'Y' => 667,
@@ -278,7 +246,7 @@ pub struct PdfSignatureImage {
 }
 
 pub fn prepare_signature_image_from_dynamic(
-    img: DynamicImage,
+    img: &DynamicImage,
 ) -> Result<PdfSignatureImage, AppError> {
     let resized = img.thumbnail(600, 240);
     let rgba = resized.to_rgba8();
@@ -293,9 +261,15 @@ pub fn prepare_signature_image_from_dynamic(
         let [r, g, b, a] = px.0;
         let alpha = u16::from(a);
         let inv = 255 - alpha;
-        let out_r = ((u16::from(r) * alpha + 255 * inv) / 255) as u8;
-        let out_g = ((u16::from(g) * alpha + 255 * inv) / 255) as u8;
-        let out_b = ((u16::from(b) * alpha + 255 * inv) / 255) as u8;
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "Weighted channel average in (0..=255) always fits in u8"
+        )]
+        let (out_r, out_g, out_b) = (
+            ((u16::from(r) * alpha + 255 * inv) / 255) as u8,
+            ((u16::from(g) * alpha + 255 * inv) / 255) as u8,
+            ((u16::from(b) * alpha + 255 * inv) / 255) as u8,
+        );
         rgb.put_pixel(x, y, image::Rgb([out_r, out_g, out_b]));
     }
 
@@ -318,7 +292,7 @@ pub fn load_signature_image_from_path(path: &Path) -> Result<PdfSignatureImage, 
         .map_err(|e| AppError::message(format!("Failed to detect signature image format: {e}")))?
         .decode()
         .map_err(|e| AppError::message(format!("Invalid signature image: {e}")))?;
-    prepare_signature_image_from_dynamic(img)
+    prepare_signature_image_from_dynamic(&img)
 }
 
 pub(super) struct PdfBuilder {
@@ -496,6 +470,10 @@ impl PdfBuilder {
         );
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Assembles catalog, font, XObject, page, and xref sections into a single PDF 1.4 byte stream"
+    )]
     pub(super) fn finish(mut self, title: &str) -> Vec<u8> {
         let total_pages = self.pages.len();
         for idx in 0..total_pages {
@@ -632,12 +610,17 @@ fn push_pdf_obj(out: &mut Vec<u8>, offsets: &mut Vec<usize>, obj_id: usize, body
     out.extend_from_slice(b"\nendobj\n");
 }
 
+#[must_use]
 pub fn format_eur(amount: Option<f64>) -> String {
     let Some(val) = amount.filter(|v| v.is_finite()) else {
         return "—".to_string();
     };
 
     let negative = val < 0.0;
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "Formatted currency cents fit well within i64"
+    )]
     let total_cents = (val.abs() * 100.0).round() as i64;
     if total_cents == 0 {
         return "0,00\u{00A0}€".to_string();
@@ -659,6 +642,7 @@ pub fn format_eur(amount: Option<f64>) -> String {
     format!("{sign}{grouped},{cents:02}\u{00A0}€")
 }
 
+#[must_use]
 pub fn format_slip_date(raw: Option<&str>, locale: PdfLocale) -> String {
     let Some(raw_str) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
         return String::new();
@@ -703,8 +687,7 @@ pub fn write_temp_pdf(prefix: &str, bytes: &[u8]) -> Result<PathBuf, AppError> {
 
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
+        .map_or(0, |d| d.as_millis());
     let seq = TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
     let filename = format!("{prefix}-{nanos}-{seq}.pdf");
     let path = dir.join(filename);

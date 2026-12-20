@@ -27,18 +27,21 @@ pub enum AppError {
 }
 
 impl AppError {
+    #[must_use]
     pub fn message(msg: impl Into<String>) -> Self {
         Self::Message {
             message: msg.into(),
         }
     }
 
+    #[must_use]
     pub fn not_found(msg: impl Into<String>) -> Self {
         Self::NotFound {
             message: msg.into(),
         }
     }
 
+    #[must_use]
     pub fn blocked(code: impl Into<String>, msg: impl Into<String>) -> Self {
         Self::Blocked {
             code: code.into(),
@@ -46,6 +49,24 @@ impl AppError {
         }
     }
 
+    #[must_use]
+    pub fn validation_single(
+        field: impl Into<String>,
+        code: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        let message = message.into();
+        Self::Validation {
+            errors: vec![FieldError {
+                field: field.into(),
+                code: code.into(),
+                message: message.clone(),
+            }],
+            message,
+        }
+    }
+
+    #[must_use]
     pub fn validation_errors(&self) -> Option<&[FieldError]> {
         match self {
             Self::Validation { errors, .. } => Some(errors),
@@ -74,6 +95,7 @@ pub struct ValidationBuilder {
 }
 
 impl ValidationBuilder {
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -118,7 +140,7 @@ impl ValidationBuilder {
         raw: Option<&str>,
         max: usize,
     ) -> Option<String> {
-        let trimmed = raw.map(str::trim).unwrap_or("");
+        let trimmed = raw.map_or("", str::trim);
         if trimmed.is_empty() {
             return None;
         }
@@ -150,6 +172,7 @@ impl ValidationBuilder {
     }
 }
 
+#[must_use]
 pub fn is_valid_email(value: &str) -> bool {
     if value.chars().any(char::is_whitespace) {
         return false;
@@ -178,6 +201,7 @@ pub fn is_valid_email(value: &str) -> bool {
     })
 }
 
+#[must_use]
 pub fn is_valid_http_url(value: &str) -> bool {
     if value.chars().any(char::is_whitespace) {
         return false;
@@ -193,6 +217,7 @@ pub fn is_valid_http_url(value: &str) -> bool {
     !host.is_empty()
 }
 
+#[must_use]
 pub fn escape_like_pattern(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len() + 4);
     for ch in raw.trim().to_lowercase().chars() {

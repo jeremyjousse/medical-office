@@ -2,11 +2,10 @@ use super::builder::{
     format_eur, format_slip_date, wrap_text, PdfBuilder, PdfLocale, CONTENT_WIDTH, MARGIN_X,
     PAGE_WIDTH,
 };
-use crate::commands::bank_deposits::BankDepositDetail;
-use crate::commands::payments::{
-    PaymentListingFilter, PaymentListingResult, PaymentTypeTotal, PaymentView,
+use crate::models::{
+    normalize_rails_date, BankDepositDetail, PaymentListingFilter, PaymentListingResult,
+    PaymentTypeTotal, PaymentView,
 };
-use crate::models::normalize_rails_date;
 use std::fmt::Write as _;
 
 pub(super) fn payment_type_label(payment_type: Option<i64>, locale: PdfLocale) -> &'static str {
@@ -60,6 +59,11 @@ fn format_treatment_label(p: &PaymentView) -> String {
     }
 }
 
+#[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Sequential A4 PDF layout for bank deposit header, check table, and total footer"
+)]
 pub fn build_bank_deposit_pdf(detail: &BankDepositDetail, locale: PdfLocale) -> Vec<u8> {
     let mut pdf = PdfBuilder::new();
     let dep = &detail.deposit;
@@ -159,8 +163,7 @@ pub fn build_bank_deposit_pdf(detail: &BankDepositDetail, locale: PdfLocale) -> 
     };
     let acct_num = dep
         .bank_account_number
-        .map(|n| n.to_string())
-        .unwrap_or_else(|| "—".to_string());
+        .map_or_else(|| "—".to_string(), |n| n.to_string());
     pdf.draw_text(
         MARGIN_X,
         pdf.y() + 9.0,
@@ -189,7 +192,7 @@ pub fn build_bank_deposit_pdf(detail: &BankDepositDetail, locale: PdfLocale) -> 
     );
     pdf.advance_y(22.0);
 
-    let dep_number = dep.number.map(|n| n.to_string()).unwrap_or_default();
+    let dep_number = dep.number.map_or_else(String::new, |n| n.to_string());
     let number_line = match locale {
         PdfLocale::Fr => format!("Remise de chèque n° {dep_number}"),
         PdfLocale::En => format!("Check deposit no. {dep_number}"),
@@ -310,6 +313,10 @@ pub fn build_bank_deposit_pdf(detail: &BankDepositDetail, locale: PdfLocale) -> 
             .max(bank_lines.len())
             .max(num_lines.len())
             .max(1);
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "Wrapped line counts per table cell are small positive integers"
+        )]
         let row_h = (max_lines as f64) * line_height + 8.0;
 
         pdf.ensure_space(row_h, &mut |b| draw_table_header(b));
@@ -324,9 +331,14 @@ pub fn build_bank_deposit_pdf(detail: &BankDepositDetail, locale: PdfLocale) -> 
             (0.15, 0.18, 0.22),
         );
         for (i, line) in owner_lines.iter().enumerate() {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "Wrapped line indices are small positive integers"
+            )]
+            let y = base_y + (i as f64) * line_height;
             pdf.draw_text(
                 col_x[1] + 5.0,
-                base_y + (i as f64) * line_height,
+                y,
                 line,
                 font_size,
                 false,
@@ -334,9 +346,14 @@ pub fn build_bank_deposit_pdf(detail: &BankDepositDetail, locale: PdfLocale) -> 
             );
         }
         for (i, line) in bank_lines.iter().enumerate() {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "Wrapped line indices are small positive integers"
+            )]
+            let y = base_y + (i as f64) * line_height;
             pdf.draw_text(
                 col_x[2] + 5.0,
-                base_y + (i as f64) * line_height,
+                y,
                 line,
                 font_size,
                 false,
@@ -344,9 +361,14 @@ pub fn build_bank_deposit_pdf(detail: &BankDepositDetail, locale: PdfLocale) -> 
             );
         }
         for (i, line) in num_lines.iter().enumerate() {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "Wrapped line indices are small positive integers"
+            )]
+            let y = base_y + (i as f64) * line_height;
             pdf.draw_text(
                 col_x[3] + 5.0,
-                base_y + (i as f64) * line_height,
+                y,
                 line,
                 font_size,
                 false,
@@ -409,6 +431,11 @@ fn format_totals_summary(
     s
 }
 
+#[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Sequential A4 PDF layout for payment listing header, day groups, and grand totals"
+)]
 pub fn build_payment_listing_pdf(
     listing: &PaymentListingResult,
     filter: &PaymentListingFilter,
@@ -558,21 +585,29 @@ pub fn build_payment_listing_pdf(
             let paid_at = item
                 .paid_at
                 .as_deref()
-                .map(|s| s.chars().take(10).collect::<String>())
-                .unwrap_or_default();
+                .map_or_else(String::new, |s| s.chars().take(10).collect::<String>());
             let ptype = payment_type_label(item.payment_type, locale);
             let amount = format_eur(item.amount.map(|d| d.0));
 
             let label_lines = wrap_text(&label, col_widths[0] - 10.0, font_size, false);
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "Wrapped line counts per table row are small positive integers"
+            )]
             let row_h = (label_lines.len().max(1) as f64) * line_height + 7.0;
 
             pdf.ensure_space(row_h, &mut |b| draw_table_header(b));
 
             let base_y = pdf.y() + 12.5;
             for (i, line) in label_lines.iter().enumerate() {
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "Wrapped line indices are small positive integers"
+                )]
+                let y = base_y + (i as f64) * line_height;
                 pdf.draw_text(
                     col_x[0] + 5.0,
-                    base_y + (i as f64) * line_height,
+                    y,
                     line,
                     font_size,
                     false,
@@ -622,6 +657,10 @@ pub fn build_payment_listing_pdf(
         let day_summary =
             format_totals_summary(&day_prefix, day.total_amount, &day.totals_by_type, locale);
         let summary_lines = wrap_text(&day_summary, CONTENT_WIDTH - 12.0, 8.5, true);
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "Summary line count is a small positive integer"
+        )]
         let summary_h = (summary_lines.len().max(1) as f64) * 11.5 + 8.0;
 
         pdf.ensure_space(summary_h, &mut |b| draw_table_header(b));
@@ -633,9 +672,14 @@ pub fn build_payment_listing_pdf(
             (0.955, 0.963, 0.975),
         );
         for (i, line) in summary_lines.iter().enumerate() {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "Summary line index is a small positive integer"
+            )]
+            let y = pdf.y() + 13.0 + (i as f64) * 11.5;
             pdf.draw_text_right(
                 MARGIN_X + CONTENT_WIDTH - 6.0,
-                pdf.y() + 13.0 + (i as f64) * 11.5,
+                y,
                 line,
                 8.5,
                 true,
@@ -665,6 +709,10 @@ pub fn build_payment_listing_pdf(
             locale,
         );
         let grand_lines = wrap_text(&grand_summary, CONTENT_WIDTH - 12.0, 9.5, true);
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "Grand summary line count is a small positive integer"
+        )]
         let grand_h = (grand_lines.len().max(1) as f64) * 12.5 + 10.0;
 
         pdf.ensure_space(grand_h + 4.0, &mut |b| draw_table_header(b));
@@ -677,9 +725,14 @@ pub fn build_payment_listing_pdf(
             (0.89, 0.91, 0.94),
         );
         for (i, line) in grand_lines.iter().enumerate() {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "Grand summary line index is a small positive integer"
+            )]
+            let y = pdf.y() + 14.5 + (i as f64) * 12.5;
             pdf.draw_text_right(
                 MARGIN_X + CONTENT_WIDTH - 6.0,
-                pdf.y() + 14.5 + (i as f64) * 12.5,
+                y,
                 line,
                 9.5,
                 true,

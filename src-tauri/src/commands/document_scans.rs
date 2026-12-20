@@ -29,6 +29,7 @@ pub struct DocumentScanView {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateDocumentScanInput {
     pub patient_id: i64,
     pub title: Option<String>,
@@ -75,30 +76,10 @@ pub async fn open_document_scan_in_viewer(
         ));
     };
 
-    open_path_in_macos_viewer(Path::new(&file_path))
+    crate::platform::open_path_in_viewer_async(PathBuf::from(file_path)).await
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) fn open_path_in_macos_viewer(path: &Path) -> Result<(), AppError> {
-    let status = std::process::Command::new("open")
-        .arg(path)
-        .status()
-        .map_err(|e| AppError::message(format!("Failed to launch macOS viewer: {e}")))?;
-    if !status.success() {
-        return Err(AppError::message(format!(
-            "macOS viewer exited with status {status}."
-        )));
-    }
-    Ok(())
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn open_path_in_macos_viewer(_path: &Path) -> Result<(), AppError> {
-    Err(AppError::message(
-        "Opening in the default viewer is only supported on macOS.",
-    ))
-}
-
+#[must_use]
 pub fn scan_storage_dir(app_data_dir: &Path, scan_id: i64) -> PathBuf {
     app_data_dir
         .join("uploads")
@@ -122,7 +103,7 @@ fn file_extension_lowercase(filename: &str) -> Option<String> {
     Path::new(filename)
         .extension()
         .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())
+        .map(str::to_ascii_lowercase)
 }
 
 pub(crate) fn sanitize_upload_filename_with_allowed(
@@ -183,8 +164,7 @@ fn build_scan_view(app_data_dir: &Path, row: DocumentScan) -> DocumentScanView {
 
     let is_pdf = safe_filename
         .and_then(file_extension_lowercase)
-        .map(|ext| ext == "pdf")
-        .unwrap_or(false);
+        .is_some_and(|ext| ext == "pdf");
 
     let (file_exists, file_path, thumb_exists, thumb_path) = if let Some(filename) = safe_filename {
         let dir = scan_storage_dir(app_data_dir, row.id);
@@ -263,10 +243,14 @@ pub async fn list_document_scans_inner(
     .await
     .map_err(|e| AppError::message(format!("Failed to list document scans: {e}")))?;
 
-    Ok(rows
-        .into_iter()
-        .map(|row| build_scan_view(app_data_dir, row))
-        .collect())
+    let dir = app_data_dir.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || {
+        rows.into_iter()
+            .map(|row| build_scan_view(&dir, row))
+            .collect()
+    })
+    .await
+    .map_err(|e| AppError::message(format!("Failed to inspect document scan files: {e}")))
 }
 
 pub async fn get_document_scan_inner(
@@ -289,7 +273,10 @@ pub async fn get_document_scan_inner(
     .map_err(|e| AppError::message(format!("Failed to load document scan {id}: {e}")))?
     .ok_or_else(|| AppError::not_found(format!("Document scan {id} not found.")))?;
 
-    Ok(build_scan_view(app_data_dir, row))
+    let dir = app_data_dir.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || build_scan_view(&dir, row))
+        .await
+        .map_err(|e| AppError::message(format!("Failed to inspect document scan file: {e}")))
 }
 
 fn image_format_for_ext(ext: &str) -> Option<ImageFormat> {
@@ -346,24 +333,27 @@ pub async fn create_document_scan_inner(
     v.finish()?;
 
     let source_path = Path::new(source_raw);
-    if !source_path.exists() || !source_path.is_file() {
-        return Err(AppError::message("Selected scan file does not exist."));
-    }
-
     let (filename, ext) = sanitize_upload_filename(source_path)?;
 
-    let thumb_data = if IMAGE_EXTENSIONS.contains(&ext.as_str()) {
-        let format = image_format_for_ext(&ext)
-            .ok_or_else(|| AppError::message("Unsupported image format for thumbnail."))?;
-        let src_owned = source_path.to_path_buf();
-        let thumb =
-            tauri::async_runtime::spawn_blocking(move || generate_thumbnail_image(&src_owned))
-                .await
-                .map_err(|e| AppError::message(format!("Thumbnail task failed: {e}")))??;
-        Some((thumb, format))
-    } else {
-        None
-    };
+    let src_owned = source_path.to_path_buf();
+    let ext_owned = ext.clone();
+    let thumb_data = tauri::async_runtime::spawn_blocking(
+        move || -> Result<Option<(DynamicImage, ImageFormat)>, AppError> {
+            if !src_owned.exists() || !src_owned.is_file() {
+                return Err(AppError::message("Selected scan file does not exist."));
+            }
+            if IMAGE_EXTENSIONS.contains(&ext_owned.as_str()) {
+                let format = image_format_for_ext(&ext_owned)
+                    .ok_or_else(|| AppError::message("Unsupported image format for thumbnail."))?;
+                let thumb = generate_thumbnail_image(&src_owned)?;
+                Ok(Some((thumb, format)))
+            } else {
+                Ok(None)
+            }
+        },
+    )
+    .await
+    .map_err(|e| AppError::message(format!("Scan preparation task failed: {e}")))??;
 
     let now = now_rails_timestamp();
     let mut tx = pool
@@ -416,13 +406,19 @@ pub async fn create_document_scan_inner(
         Ok(Ok(())) => {}
         Ok(Err(err)) => return Err(err),
         Err(err) => {
-            let _ = fs::remove_dir_all(&target_dir);
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                let _ = fs::remove_dir_all(&target_dir);
+            })
+            .await;
             return Err(err);
         }
     }
 
     if let Err(e) = tx.commit().await {
-        let _ = fs::remove_dir_all(&target_dir);
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let _ = fs::remove_dir_all(&target_dir);
+        })
+        .await;
         return Err(AppError::message(format!(
             "Failed to commit document scan: {e}"
         )));
@@ -434,48 +430,19 @@ pub async fn create_document_scan_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::patients::{create_patient_inner, PatientInput};
-    use crate::db::{initialize_empty_schema_and_seed, resolve_active_user};
+    use crate::commands::patients::create_patient_inner;
+    use crate::test_support::{sample_patient_input, setup_test_db};
     use image::{ImageBuffer, Rgba};
-    use sqlx::sqlite::SqlitePoolOptions;
     use tempfile::TempDir;
 
     async fn setup_patient_fixture() -> (SqlitePool, TempDir, i64, i64) {
-        let pool = SqlitePoolOptions::new()
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        initialize_empty_schema_and_seed(&pool).await.unwrap();
-        let (user, _) = resolve_active_user(&pool, None).await.unwrap();
+        let (pool, user, _) = setup_test_db().await;
         let app_dir = TempDir::new().unwrap();
 
         let patient = create_patient_inner(
             &pool,
             user.id,
-            PatientInput {
-                first_name: Some("Clara".to_string()),
-                last_name: "Dupont".to_string(),
-                birthdate: None,
-                profession: None,
-                phone: None,
-                mobile_phone: None,
-                email: None,
-                address: None,
-                postal_code: None,
-                city: "Lyon".to_string(),
-                country_id: Some(75),
-                national_insurance_number: None,
-                family_doctor_id: None,
-                physical_therapists_id: None,
-                osteopath_id: None,
-                legal_guardian_id: None,
-                note: None,
-                diabetic: false,
-                universal_healthcare_coverage: false,
-                long_duration_disease: false,
-                diabete_network_id: None,
-                pod_grade: None,
-            },
+            sample_patient_input(Some("Clara"), "Dupont"),
         )
         .await
         .unwrap();

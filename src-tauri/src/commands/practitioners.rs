@@ -1,6 +1,6 @@
 use crate::db::AppState;
 use crate::error::{escape_like_pattern, AppError, ValidationBuilder};
-use crate::models::{normalize_pagination, now_rails_timestamp, PaginatedResult};
+use crate::models::{normalize_pagination, now_rails_timestamp, PaginatedResult, DEFAULT_PER_PAGE};
 use serde::{Deserialize, Serialize};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use tauri::State;
@@ -28,6 +28,7 @@ pub struct PractitionerView {
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct PractitionerFilter {
     pub page: Option<i64>,
     pub per_page: Option<i64>,
@@ -38,6 +39,7 @@ pub struct PractitionerFilter {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PractitionerInput {
     pub speciality_id: Option<i64>,
     pub first_name: String,
@@ -94,7 +96,8 @@ pub async fn list_practitioners_inner(
     user_id: i64,
     filter: PractitionerFilter,
 ) -> Result<PaginatedResult<PractitionerView>, AppError> {
-    let (page, per_page, offset) = normalize_pagination(filter.page, filter.per_page);
+    let (page, per_page, offset) =
+        normalize_pagination(filter.page, filter.per_page, DEFAULT_PER_PAGE, 100);
 
     let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM practitioners WHERE user_id = ?")
         .bind(user_id)
@@ -338,8 +341,7 @@ pub async fn update_practitioner_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{initialize_empty_schema_and_seed, resolve_active_user};
-    use sqlx::sqlite::SqlitePoolOptions;
+    use crate::test_support::setup_test_db;
 
     fn sample_input(first_name: &str, speciality_id: Option<i64>) -> PractitionerInput {
         PractitionerInput {
@@ -359,12 +361,7 @@ mod tests {
 
     #[tokio::test]
     async fn validates_specialities_creates_filters_and_paginates_practitioners() {
-        let pool = SqlitePoolOptions::new()
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        initialize_empty_schema_and_seed(&pool).await.unwrap();
-        let (user, _) = resolve_active_user(&pool, None).await.unwrap();
+        let (pool, user, _) = setup_test_db().await;
 
         // Rejects invalid speciality and too-short fields
         let err = create_practitioner_inner(&pool, user.id, sample_input("A", Some(99)))

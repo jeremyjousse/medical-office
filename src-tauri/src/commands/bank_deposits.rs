@@ -1,56 +1,25 @@
+#[cfg(test)]
+mod tests;
+
+pub use crate::models::{BankCheckDepositRow, BankDepositDetail, BankDepositView};
+
 use crate::db::AppState;
 use crate::error::{AppError, ValidationBuilder};
 use crate::models::{
-    from_cents, normalize_listing_pagination, now_rails_timestamp, to_cents, today_date_str,
-    BankAccount, Office, PaginatedResult, RailsDecimal,
+    from_cents, normalize_pagination, now_rails_timestamp, to_cents, today_date_str, BankAccount,
+    Office, PaginatedResult, RailsDecimal, MAX_LISTING_PER_PAGE,
 };
-use serde::{Deserialize, Serialize};
-use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+use crate::platform::open_temp_pdf_in_viewer;
+use serde::Deserialize;
+use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 use std::collections::HashSet;
 use tauri::State;
 
 pub const DEFAULT_BANK_DEPOSITS_PER_PAGE: i64 = 10;
 pub const VALID_DEPOSIT_TYPES: &[i64] = &[1, 2];
 
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-pub struct BankDepositView {
-    pub id: i64,
-    pub deposit_type: Option<i64>,
-    pub number: Option<i64>,
-    pub amount: Option<RailsDecimal>,
-    pub user_id: Option<i64>,
-    pub deposit_date: Option<String>,
-    pub bank_account_id: Option<i64>,
-    pub bank_account_name: Option<String>,
-    pub bank_account_number: Option<i64>,
-    pub checks_count: i64,
-    pub created_at: Option<String>,
-    pub updated_at: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
-pub struct BankCheckDepositRow {
-    pub id: i64,
-    pub account_owner: Option<String>,
-    pub bank_name: Option<String>,
-    pub check_number: Option<String>,
-    pub amount: Option<RailsDecimal>,
-    pub status: Option<i64>,
-    pub bank_deposit_id: Option<i64>,
-    pub payment_id: Option<i64>,
-    pub paid_at: Option<String>,
-    pub patient_first_name: Option<String>,
-    pub patient_last_name: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BankDepositDetail {
-    pub deposit: BankDepositView,
-    pub office: Office,
-    pub checks: Vec<BankCheckDepositRow>,
-}
-
 #[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct BankDepositFilter {
     pub page: Option<i64>,
     pub per_page: Option<i64>,
@@ -59,6 +28,7 @@ pub struct BankDepositFilter {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BankDepositInput {
     pub deposit_type: Option<i64>,
     pub bank_account_id: Option<i64>,
@@ -149,8 +119,7 @@ pub async fn open_bank_deposit_pdf(
         &detail,
         crate::pdf::PdfLocale::from_opt(locale.as_deref()),
     );
-    let path = crate::pdf::write_temp_pdf(&format!("bank-deposit-{id}"), &bytes)?;
-    crate::commands::document_scans::open_path_in_macos_viewer(&path)
+    open_temp_pdf_in_viewer(format!("bank-deposit-{id}"), bytes).await
 }
 
 pub async fn list_bank_deposits_inner(
@@ -158,8 +127,12 @@ pub async fn list_bank_deposits_inner(
     user_id: i64,
     filter: BankDepositFilter,
 ) -> Result<PaginatedResult<BankDepositView>, AppError> {
-    let (page, per_page, offset) =
-        normalize_listing_pagination(filter.page, filter.per_page, DEFAULT_BANK_DEPOSITS_PER_PAGE);
+    let (page, per_page, offset) = normalize_pagination(
+        filter.page,
+        filter.per_page,
+        DEFAULT_BANK_DEPOSITS_PER_PAGE,
+        MAX_LISTING_PER_PAGE,
+    );
 
     let total: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM bank_deposits bd WHERE bd.user_id = ?")
@@ -322,12 +295,15 @@ pub async fn list_bank_account_options_inner(
     .map_err(|e| AppError::message(format!("Failed to list bank account options: {e}")))
 }
 
-pub async fn create_bank_deposit_inner(
-    pool: &SqlitePool,
-    user_id: i64,
-    office: Office,
-    input: BankDepositInput,
-) -> Result<BankDepositDetail, AppError> {
+#[derive(sqlx::FromRow)]
+struct CheckTarget {
+    amount: Option<RailsDecimal>,
+    status: Option<i64>,
+    bank_deposit_id: Option<i64>,
+    payment_id: Option<i64>,
+}
+
+fn validate_deposit_input(input: BankDepositInput) -> Result<(i64, i64, Vec<i64>), AppError> {
     let mut v = ValidationBuilder::new();
 
     let deposit_type = match input.deposit_type {
@@ -382,7 +358,79 @@ pub async fn create_bank_deposit_inner(
     }
 
     v.finish()?;
+    Ok((deposit_type, bank_account_id, check_ids))
+}
 
+async fn validate_checks_for_deposit_tx(
+    conn: &mut SqliteConnection,
+    user_id: i64,
+    check_ids: &[i64],
+) -> Result<(i64, Vec<i64>), AppError> {
+    let mut total_cents: i64 = 0;
+    let mut payment_ids: Vec<i64> = Vec::with_capacity(check_ids.len());
+
+    for &check_id in check_ids {
+        let check = sqlx::query_as::<_, CheckTarget>(
+            "SELECT amount, status, bank_deposit_id, payment_id
+             FROM payment_bank_checks
+             WHERE id = ? AND user_id = ?",
+        )
+        .bind(check_id)
+        .bind(user_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(|e| AppError::message(format!("Failed to load check {check_id}: {e}")))?;
+
+        let Some(check) = check else {
+            return Err(AppError::validation_single(
+                "payment_bank_check_ids",
+                "invalid_bank_check",
+                format!("Bank check {check_id} does not exist."),
+            ));
+        };
+
+        if check.status.unwrap_or(0) != 0 || check.bank_deposit_id.is_some() {
+            return Err(AppError::validation_single(
+                "payment_bank_check_ids",
+                "invalid_bank_check",
+                format!("Bank check {check_id} is already cashed or deposited."),
+            ));
+        }
+
+        let Some(pid) = check.payment_id else {
+            return Err(AppError::message(format!(
+                "Bank check {check_id} has no linked payment."
+            )));
+        };
+
+        let payment_exists: Option<i64> =
+            sqlx::query_scalar("SELECT id FROM payments WHERE id = ? AND user_id = ?")
+                .bind(pid)
+                .bind(user_id)
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(|e| AppError::message(format!("Failed to verify payment {pid}: {e}")))?;
+
+        if payment_exists.is_none() {
+            return Err(AppError::message(format!(
+                "Linked payment {pid} for bank check {check_id} was not found."
+            )));
+        }
+
+        total_cents += check.amount.map_or(0, |a| to_cents(a.0));
+        payment_ids.push(pid);
+    }
+
+    Ok((total_cents, payment_ids))
+}
+
+pub async fn create_bank_deposit_inner(
+    pool: &SqlitePool,
+    user_id: i64,
+    office: Office,
+    input: BankDepositInput,
+) -> Result<BankDepositDetail, AppError> {
+    let (deposit_type, bank_account_id, check_ids) = validate_deposit_input(input)?;
     let now = now_rails_timestamp();
     let deposit_date = today_date_str();
 
@@ -403,86 +451,16 @@ pub async fn create_bank_deposit_inner(
     .map_err(|e| AppError::message(format!("Failed to load bank account: {e}")))?;
 
     let Some(bank_account) = bank_account else {
-        let mut v = ValidationBuilder::new();
-        v.push(
+        return Err(AppError::validation_single(
             "bank_account_id",
             "invalid_bank_account",
             "Selected bank account is invalid.",
-        );
-        v.finish()?;
-        unreachable!();
+        ));
     };
 
     let next_number = bank_account.bank_check_deposit_number.unwrap_or(0) + 1;
-
-    #[derive(sqlx::FromRow)]
-    struct CheckTarget {
-        amount: Option<RailsDecimal>,
-        status: Option<i64>,
-        bank_deposit_id: Option<i64>,
-        payment_id: Option<i64>,
-    }
-
-    let mut total_cents: i64 = 0;
-    let mut payment_ids: Vec<i64> = Vec::with_capacity(check_ids.len());
-
-    for &check_id in &check_ids {
-        let check = sqlx::query_as::<_, CheckTarget>(
-            "SELECT amount, status, bank_deposit_id, payment_id
-             FROM payment_bank_checks
-             WHERE id = ? AND user_id = ?",
-        )
-        .bind(check_id)
-        .bind(user_id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(|e| AppError::message(format!("Failed to load check {check_id}: {e}")))?;
-
-        let Some(check) = check else {
-            let mut v = ValidationBuilder::new();
-            v.push(
-                "payment_bank_check_ids",
-                "invalid_bank_check",
-                format!("Bank check {check_id} does not exist."),
-            );
-            v.finish()?;
-            unreachable!();
-        };
-
-        if check.status.unwrap_or(0) != 0 || check.bank_deposit_id.is_some() {
-            let mut v = ValidationBuilder::new();
-            v.push(
-                "payment_bank_check_ids",
-                "invalid_bank_check",
-                format!("Bank check {check_id} is already cashed or deposited."),
-            );
-            v.finish()?;
-        }
-
-        let Some(pid) = check.payment_id else {
-            return Err(AppError::message(format!(
-                "Bank check {check_id} has no linked payment."
-            )));
-        };
-
-        let payment_exists: Option<i64> =
-            sqlx::query_scalar("SELECT id FROM payments WHERE id = ? AND user_id = ?")
-                .bind(pid)
-                .bind(user_id)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|e| AppError::message(format!("Failed to verify payment {pid}: {e}")))?;
-
-        if payment_exists.is_none() {
-            return Err(AppError::message(format!(
-                "Linked payment {pid} for bank check {check_id} was not found."
-            )));
-        }
-
-        total_cents += check.amount.map(|a| to_cents(a.0)).unwrap_or(0);
-        payment_ids.push(pid);
-    }
-
+    let (total_cents, payment_ids) =
+        validate_checks_for_deposit_tx(&mut tx, user_id, &check_ids).await?;
     let total_amount = from_cents(total_cents);
 
     let deposit_res = sqlx::query(
@@ -591,269 +569,4 @@ pub async fn delete_bank_deposit_inner(
         .map_err(|e| AppError::message(format!("Failed to commit bank deposit delete: {e}")))?;
 
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::commands::bank_accounts::{
-        create_bank_account_inner, get_bank_account_inner, BankAccountInput,
-    };
-    use crate::commands::patients::{create_patient_inner, PatientInput};
-    use crate::commands::payments::{
-        create_payment_inner, delete_payment_inner, get_payment_inner, PaymentBankCheckInput,
-        PaymentInput,
-    };
-    use crate::commands::treatment_types::{create_treatment_type_inner, TreatmentTypeInput};
-    use crate::commands::treatments::{create_treatment_inner, MedicalTreatmentInput};
-    use crate::db::{initialize_empty_schema_and_seed, resolve_active_user};
-    use sqlx::sqlite::SqlitePoolOptions;
-
-    async fn setup_deposit_fixture() -> (SqlitePool, i64, Office, i64, Vec<i64>) {
-        let pool = SqlitePoolOptions::new()
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        initialize_empty_schema_and_seed(&pool).await.unwrap();
-        let (user, office) = resolve_active_user(&pool, None).await.unwrap();
-
-        let patient = create_patient_inner(
-            &pool,
-            user.id,
-            PatientInput {
-                first_name: Some("Jean".to_string()),
-                last_name: "Moreau".to_string(),
-                birthdate: None,
-                profession: None,
-                phone: None,
-                mobile_phone: None,
-                email: None,
-                address: None,
-                postal_code: None,
-                city: "Paris".to_string(),
-                country_id: Some(75),
-                national_insurance_number: None,
-                family_doctor_id: None,
-                physical_therapists_id: None,
-                osteopath_id: None,
-                legal_guardian_id: None,
-                note: None,
-                diabetic: false,
-                universal_healthcare_coverage: false,
-                long_duration_disease: false,
-                diabete_network_id: None,
-                pod_grade: None,
-            },
-        )
-        .await
-        .unwrap();
-
-        let tt = create_treatment_type_inner(
-            &pool,
-            user.id,
-            TreatmentTypeInput {
-                name: "Consultation".to_string(),
-                price: Some(50.0),
-            },
-        )
-        .await
-        .unwrap();
-
-        let bank_account = create_bank_account_inner(
-            &pool,
-            user.id,
-            BankAccountInput {
-                bank_name: "Societe Generale".to_string(),
-                account_number: Some(123456789),
-                bank_check_deposit_number: Some(10),
-            },
-        )
-        .await
-        .unwrap();
-
-        let mut check_ids = Vec::new();
-        for (date, amount, num) in [
-            ("2026-03-05", 20.15, "C-2"),
-            ("2026-03-01", 29.85, "C-1"),
-            ("2099-12-31", 40.00, "C-FUTURE"),
-        ] {
-            let t = create_treatment_inner(
-                &pool,
-                user.id,
-                MedicalTreatmentInput {
-                    patient_id: Some(patient.id),
-                    date: date.to_string(),
-                    location_id: Some(1),
-                    medical_treatment_type_id: Some(tt.id),
-                    price: Some(50.0),
-                    note: None,
-                },
-            )
-            .await
-            .unwrap();
-            let pay = create_payment_inner(
-                &pool,
-                user.id,
-                PaymentInput {
-                    medical_treatment_id: Some(t.id),
-                    paid_at: date.to_string(),
-                    payment_type: Some(1),
-                    amount: Some(amount),
-                    payment_bank_check: Some(PaymentBankCheckInput {
-                        account_owner: "Moreau".to_string(),
-                        bank_name: "LCL".to_string(),
-                        check_number: num.to_string(),
-                    }),
-                },
-            )
-            .await
-            .unwrap();
-            check_ids.push(pay.payment_bank_check.unwrap().id);
-        }
-
-        (pool, user.id, office, bank_account.id, check_ids)
-    }
-
-    #[tokio::test]
-    async fn atomic_bank_deposit_create_show_and_destroy() {
-        let (pool, user_id, office, ba_id, check_ids) = setup_deposit_fixture().await;
-
-        // Pending checks as of 2026-04-01 excludes future-dated check and sorts by paid_at ASC
-        let pending = list_pending_bank_checks_inner(&pool, user_id, "2026-04-01")
-            .await
-            .unwrap();
-        assert_eq!(pending.len(), 2);
-        assert_eq!(pending[0].id, check_ids[1]); // 2026-03-01 first
-        assert_eq!(pending[1].id, check_ids[0]); // 2026-03-05 second
-
-        // Reject invalid check id without mutating bank_account counter or checks
-        let invalid_err = create_bank_deposit_inner(
-            &pool,
-            user_id,
-            office.clone(),
-            BankDepositInput {
-                deposit_type: Some(1),
-                bank_account_id: Some(ba_id),
-                payment_bank_check_ids: vec![check_ids[0], 999999],
-            },
-        )
-        .await
-        .unwrap_err();
-        assert!(invalid_err
-            .validation_errors()
-            .unwrap()
-            .iter()
-            .any(|f| f.code == "invalid_bank_check"));
-        assert_eq!(
-            get_bank_account_inner(&pool, user_id, ba_id)
-                .await
-                .unwrap()
-                .bank_check_deposit_number,
-            Some(10)
-        );
-
-        // Create deposit atomically with both pending checks
-        let detail = create_bank_deposit_inner(
-            &pool,
-            user_id,
-            office.clone(),
-            BankDepositInput {
-                deposit_type: Some(1),
-                bank_account_id: Some(ba_id),
-                payment_bank_check_ids: vec![check_ids[0], check_ids[1]],
-            },
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(detail.deposit.number, Some(11));
-        assert_eq!(detail.deposit.amount.unwrap().0, 50.0);
-        assert_eq!(detail.deposit.checks_count, 2);
-        // Show checks ordered by payments.paid_at ASC
-        assert_eq!(detail.checks[0].check_number.as_deref(), Some("C-1"));
-        assert_eq!(detail.checks[1].check_number.as_deref(), Some("C-2"));
-        assert_eq!(detail.checks[0].status, Some(1));
-
-        // Bank account counter incremented to 11
-        assert_eq!(
-            get_bank_account_inner(&pool, user_id, ba_id)
-                .await
-                .unwrap()
-                .bank_check_deposit_number,
-            Some(11)
-        );
-
-        // Pending list now has 0 checks as of 2026-04-01
-        assert!(list_pending_bank_checks_inner(&pool, user_id, "2026-04-01")
-            .await
-            .unwrap()
-            .is_empty());
-
-        // Linked payment has bank_deposit_id set and cannot be deleted
-        let linked_pid = detail.checks[0].payment_id.unwrap();
-        assert_eq!(
-            get_payment_inner(&pool, user_id, linked_pid)
-                .await
-                .unwrap()
-                .bank_deposit_id,
-            Some(detail.deposit.id)
-        );
-        assert!(delete_payment_inner(&pool, user_id, linked_pid)
-            .await
-            .is_err());
-
-        // Double-depositing already cashed check is rejected
-        let dup_err = create_bank_deposit_inner(
-            &pool,
-            user_id,
-            office.clone(),
-            BankDepositInput {
-                deposit_type: Some(1),
-                bank_account_id: Some(ba_id),
-                payment_bank_check_ids: vec![check_ids[0]],
-            },
-        )
-        .await
-        .unwrap_err();
-        assert!(dup_err
-            .validation_errors()
-            .unwrap()
-            .iter()
-            .any(|f| f.code == "invalid_bank_check"));
-
-        // Filter index by deposit_type and number
-        let filtered = list_bank_deposits_inner(
-            &pool,
-            user_id,
-            BankDepositFilter {
-                deposit_type: Some(1),
-                number: Some(11),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(filtered.filtered_total, 1);
-
-        // Atomic delete resets checks (status = 0, bank_deposit_id = NULL) & payments (bank_deposit_id = NULL)
-        delete_bank_deposit_inner(&pool, user_id, detail.deposit.id)
-            .await
-            .unwrap();
-        assert!(
-            get_bank_deposit_view_inner(&pool, user_id, detail.deposit.id)
-                .await
-                .is_err()
-        );
-        assert_eq!(
-            get_payment_inner(&pool, user_id, linked_pid)
-                .await
-                .unwrap()
-                .bank_deposit_id,
-            None
-        );
-        let pending_after_delete = list_pending_bank_checks_inner(&pool, user_id, "2026-04-01")
-            .await
-            .unwrap();
-        assert_eq!(pending_after_delete.len(), 2);
-    }
 }

@@ -4,14 +4,17 @@ pub mod error;
 pub mod menu;
 pub mod models;
 pub mod pdf;
+pub mod platform;
 pub mod seed;
+#[cfg(test)]
+pub(crate) mod test_support;
 
 use db::AppState;
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -19,10 +22,7 @@ pub fn run() {
             menu::handle_menu_event(app, event.id().as_ref());
         })
         .setup(|app| {
-            let app_data_dir = app
-                .path()
-                .app_data_dir()
-                .expect("failed to resolve macOS app data directory");
+            let app_data_dir = app.path().app_data_dir()?;
             let state = AppState::new(app_data_dir);
             let db_initialized = tauri::async_runtime::block_on(async {
                 match state.init_from_saved_settings().await {
@@ -105,7 +105,10 @@ pub fn run() {
             commands::prescriptions::delete_prescription,
             commands::prescriptions::open_prescription_pdf,
             commands::prescriptions::send_prescription_mail,
-        ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        ]);
+
+    if let Err(err) = builder.run(tauri::generate_context!()) {
+        eprintln!("error while running tauri application: {err}");
+        std::process::exit(1);
+    }
 }
