@@ -15,14 +15,11 @@ pub use reports::{build_bank_deposit_pdf, build_payment_listing_pdf};
 mod tests {
     use super::builder::{encode_hex_inner, to_pdf_hex};
     use super::*;
-    use crate::commands::bank_deposits::{BankCheckDepositRow, BankDepositDetail, BankDepositView};
-    use crate::commands::patients::PatientView;
-    use crate::commands::payments::{
-        PaymentListingDayGroup, PaymentListingFilter, PaymentListingResult, PaymentTypeTotal,
-        PaymentView,
+    use crate::models::{
+        BankCheckDepositRow, BankDepositDetail, BankDepositView, MedicalTreatmentView, Office,
+        PatientView, Payment, PaymentListingDayGroup, PaymentListingFilter, PaymentListingResult,
+        PaymentTypeTotal, PaymentView, Prescription, RailsBool, RailsDecimal,
     };
-    use crate::commands::treatments::MedicalTreatmentView;
-    use crate::models::{Office, Payment, Prescription, RailsBool, RailsDecimal};
     use image::DynamicImage;
 
     #[test]
@@ -84,7 +81,7 @@ mod tests {
                 deposit_date: Some("2026-04-02".to_string()),
                 bank_account_id: Some(1),
                 bank_account_name: Some("Banque Populaire".to_string()),
-                bank_account_number: Some(123456789),
+                bank_account_number: Some(123_456_789),
                 checks_count: 60,
                 created_at: None,
                 updated_at: None,
@@ -196,8 +193,12 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "End-to-end test fixture covering signed invoice and prescription PDFs"
+    )]
     fn treatment_invoice_and_prescription_pdfs_render_shared_header_and_signature() {
-        let sig_img = prepare_signature_image_from_dynamic(DynamicImage::ImageRgba8(
+        let sig_img = prepare_signature_image_from_dynamic(&DynamicImage::ImageRgba8(
             image::ImageBuffer::from_pixel(40, 20, image::Rgba([0, 0, 0, 0])),
         ))
         .unwrap();

@@ -1,14 +1,12 @@
-use crate::commands::document_scans::open_path_in_macos_viewer;
-use crate::commands::office::load_office_signature_for_pdf;
+use crate::commands::office::load_office_signature_async;
 use crate::commands::patients::get_patient_inner;
-use crate::commands::treatments::open_apple_mail_draft;
 use crate::db::AppState;
-use crate::error::{is_valid_email, AppError, ValidationBuilder};
+use crate::error::{AppError, ValidationBuilder};
 use crate::models::{normalize_rails_date, now_rails_timestamp, Office, Prescription};
 use crate::pdf::{
-    build_prescription_pdf, format_slip_date, write_temp_pdf, PdfLocale, PdfSignatureImage,
-    PrescriptionPdfData,
+    build_prescription_pdf, format_slip_date, PdfLocale, PdfSignatureImage, PrescriptionPdfData,
 };
+use crate::platform::{build_patient_mail_envelope, open_temp_pdf_in_viewer, send_pdf_mail_draft};
 use serde::Deserialize;
 use sqlx::SqlitePool;
 use tauri::State;
@@ -133,22 +131,11 @@ pub async fn open_prescription_pdf(
 ) -> Result<(), AppError> {
     let (pool, user, office) = state.require_active_context().await?;
     let pdf_locale = PdfLocale::from_opt(locale.as_deref());
-    let app_data_dir = state.app_data_dir.clone();
-    let office_for_sig = office.clone();
-    let signature = tauri::async_runtime::spawn_blocking(move || {
-        load_office_signature_for_pdf(&app_data_dir, &office_for_sig)
-    })
-    .await
-    .map_err(|e| AppError::message(format!("Failed to load office signature: {e}")))?;
+    let signature = load_office_signature_async(&state.app_data_dir, &office).await?;
 
     let bytes =
         prepare_prescription_pdf_inner(&pool, user.id, office, id, pdf_locale, signature).await?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let path = write_temp_pdf(&format!("prescription-{id}"), &bytes)?;
-        open_path_in_macos_viewer(&path)
-    })
-    .await
-    .map_err(|e| AppError::message(format!("Failed to open prescription PDF: {e}")))?
+    open_temp_pdf_in_viewer(format!("prescription-{id}"), bytes).await
 }
 
 #[tauri::command]
@@ -159,27 +146,18 @@ pub async fn send_prescription_mail(
 ) -> Result<(), AppError> {
     let (pool, user, office) = state.require_active_context().await?;
     let pdf_locale = PdfLocale::from_opt(locale.as_deref());
-    let app_data_dir = state.app_data_dir.clone();
-    let office_for_sig = office.clone();
-    let signature = tauri::async_runtime::spawn_blocking(move || {
-        load_office_signature_for_pdf(&app_data_dir, &office_for_sig)
-    })
-    .await
-    .map_err(|e| AppError::message(format!("Failed to load office signature: {e}")))?;
+    let signature = load_office_signature_async(&state.app_data_dir, &office).await?;
 
     let prepared =
         prepare_prescription_mail_inner(&pool, user.id, office, id, pdf_locale, signature).await?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let path = write_temp_pdf(&format!("prescription-{id}"), &prepared.pdf_bytes)?;
-        open_apple_mail_draft(
-            &prepared.recipient_email,
-            &prepared.subject,
-            &prepared.body,
-            &path,
-        )
-    })
+    send_pdf_mail_draft(
+        format!("prescription-{id}"),
+        prepared.recipient_email,
+        prepared.subject,
+        prepared.body,
+        prepared.pdf_bytes,
+    )
     .await
-    .map_err(|e| AppError::message(format!("Failed to launch Apple Mail task: {e}")))?
 }
 
 const LIST_PRESCRIPTIONS_SQL: &str = "SELECT id, user_id, patient_id, prescription_type, date, pod_grade, care_location, annual_sessions, note, created_at, updated_at FROM prescriptions WHERE patient_id = ? AND user_id = ? ORDER BY date DESC, id DESC";
@@ -365,28 +343,6 @@ pub async fn prepare_prescription_mail_inner(
     let prescription = get_prescription_inner(pool, user_id, id).await?;
     let patient = get_patient_inner(pool, user_id, prescription.patient_id).await?;
 
-    let recipient_email = patient
-        .email
-        .as_deref()
-        .map(str::trim)
-        .unwrap_or("")
-        .to_string();
-    if recipient_email.is_empty() || !is_valid_email(&recipient_email) {
-        return Err(AppError::blocked(
-            "patient_email_required",
-            "Cannot send prescription because the patient does not have a valid email address.",
-        ));
-    }
-
-    let patient_name = [
-        patient.first_name.as_deref().unwrap_or("").trim(),
-        patient.last_name.as_deref().unwrap_or("").trim(),
-    ]
-    .into_iter()
-    .filter(|s| !s.is_empty())
-    .collect::<Vec<_>>()
-    .join(" ");
-
     let rx_label = match (locale, prescription.prescription_type.as_str()) {
         (PdfLocale::Fr, PRESCRIPTION_TYPE_POD_GRADATION) => "Ordonnance POD",
         (PdfLocale::Fr, _) => "Ordonnance semelles orthopédiques",
@@ -402,33 +358,23 @@ pub async fn prepare_prescription_mail_inner(
         (PdfLocale::En, false) => format!("Prescription #{id} — {rx_label} ({formatted_date})"),
     };
 
-    let greeting = match (locale, patient_name.is_empty()) {
-        (PdfLocale::Fr, true) => "Bonjour,".to_string(),
-        (PdfLocale::Fr, false) => format!("Bonjour {patient_name},"),
-        (PdfLocale::En, true) => "Hello,".to_string(),
-        (PdfLocale::En, false) => format!("Hello {patient_name},"),
-    };
+    let (recipient_email, body) = build_patient_mail_envelope(
+        &patient,
+        &office,
+        locale,
+        "Cannot send prescription because the patient does not have a valid email address.",
+        |_| match (locale, formatted_date.is_empty()) {
+            (PdfLocale::Fr, true) => format!("Veuillez trouver ci-joint votre {rx_label}."),
+            (PdfLocale::Fr, false) => {
+                format!("Veuillez trouver ci-joint votre {rx_label} du {formatted_date}.")
+            }
+            (PdfLocale::En, true) => format!("Please find attached your {rx_label}."),
+            (PdfLocale::En, false) => {
+                format!("Please find attached your {rx_label} dated {formatted_date}.")
+            }
+        },
+    )?;
 
-    let intro = match (locale, formatted_date.is_empty()) {
-        (PdfLocale::Fr, true) => format!("Veuillez trouver ci-joint votre {rx_label}."),
-        (PdfLocale::Fr, false) => {
-            format!("Veuillez trouver ci-joint votre {rx_label} du {formatted_date}.")
-        }
-        (PdfLocale::En, true) => format!("Please find attached your {rx_label}."),
-        (PdfLocale::En, false) => {
-            format!("Please find attached your {rx_label} dated {formatted_date}.")
-        }
-    };
-
-    let office_name = office.name.as_deref().map(str::trim).unwrap_or("");
-    let closing = match (locale, office_name.is_empty()) {
-        (PdfLocale::Fr, true) => "Cordialement,".to_string(),
-        (PdfLocale::Fr, false) => format!("Cordialement,\n{office_name}"),
-        (PdfLocale::En, true) => "Best regards,".to_string(),
-        (PdfLocale::En, false) => format!("Best regards,\n{office_name}"),
-    };
-
-    let body = format!("{greeting}\n\n{intro}\n\n{closing}");
     let pdf_bytes = build_prescription_pdf(
         &PrescriptionPdfData {
             office,
@@ -451,51 +397,32 @@ pub async fn prepare_prescription_mail_inner(
 mod tests {
     use super::*;
     use crate::commands::patients::{create_patient_inner, update_patient_inner, PatientInput};
-    use crate::db::{initialize_empty_schema_and_seed, resolve_active_user};
-    use sqlx::sqlite::SqlitePoolOptions;
+    use crate::test_support::{sample_patient_input, setup_test_db};
 
-    fn sample_patient_input(email: Option<&str>, pod_grade: Option<i64>) -> PatientInput {
-        PatientInput {
-            first_name: Some("Alice".to_string()),
-            last_name: "Martin".to_string(),
-            birthdate: None,
-            profession: None,
-            phone: None,
-            mobile_phone: None,
-            email: email.map(str::to_string),
-            address: Some("4 Rue Victor Hugo".to_string()),
-            postal_code: Some("69002".to_string()),
-            city: "Lyon".to_string(),
-            country_id: Some(75),
-            national_insurance_number: None,
-            family_doctor_id: None,
-            physical_therapists_id: None,
-            osteopath_id: None,
-            legal_guardian_id: None,
-            note: None,
-            diabetic: pod_grade.is_some(),
-            universal_healthcare_coverage: false,
-            long_duration_disease: false,
-            diabete_network_id: None,
-            pod_grade,
-        }
+    fn sample_rx_patient(email: Option<&str>, pod_grade: Option<i64>) -> PatientInput {
+        let mut input = sample_patient_input(Some("Alice"), "Martin");
+        input.email = email.map(str::to_string);
+        input.address = Some("4 Rue Victor Hugo".to_string());
+        input.postal_code = Some("69002".to_string());
+        input.diabetic = pod_grade.is_some();
+        input.pod_grade = pod_grade;
+        input
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "End-to-end test covering prescription CRUD, POD grade guard, PDF, and mail"
+    )]
     async fn prescription_crud_grade_guard_pdf_and_mail() {
-        let pool = SqlitePoolOptions::new()
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        initialize_empty_schema_and_seed(&pool).await.unwrap();
-        let (user, mut office) = resolve_active_user(&pool, None).await.unwrap();
+        let (pool, user, mut office) = setup_test_db().await;
         office.name = Some("Cabinet Podologie".to_string());
         office.city = Some("Lyon".to_string());
 
         let pat_no_grade = create_patient_inner(
             &pool,
             user.id,
-            sample_patient_input(Some("alice@example.fr"), None),
+            sample_rx_patient(Some("alice@example.fr"), None),
         )
         .await
         .unwrap();
@@ -543,7 +470,7 @@ mod tests {
             &pool,
             user.id,
             pat_no_grade.id,
-            sample_patient_input(Some("alice@example.fr"), Some(2)),
+            sample_rx_patient(Some("alice@example.fr"), Some(2)),
         )
         .await
         .unwrap();
@@ -607,7 +534,7 @@ mod tests {
         assert!(matches!(other_err, AppError::NotFound { .. }));
 
         // Patient without valid email is blocked for mail
-        let pat_no_mail = create_patient_inner(&pool, user.id, sample_patient_input(None, Some(3)))
+        let pat_no_mail = create_patient_inner(&pool, user.id, sample_rx_patient(None, Some(3)))
             .await
             .unwrap();
         let rx_no_mail = create_prescription_inner(

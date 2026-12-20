@@ -1,11 +1,14 @@
 use crate::db::AppState;
 use crate::error::{escape_like_pattern, AppError, ValidationBuilder};
-use crate::models::{normalize_pagination, now_rails_timestamp, BankAccount, PaginatedResult};
+use crate::models::{
+    normalize_pagination, now_rails_timestamp, BankAccount, PaginatedResult, DEFAULT_PER_PAGE,
+};
 use serde::Deserialize;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use tauri::State;
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct BankAccountFilter {
     pub page: Option<i64>,
     pub per_page: Option<i64>,
@@ -13,6 +16,7 @@ pub struct BankAccountFilter {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BankAccountInput {
     pub bank_name: String,
     pub account_number: Option<i64>,
@@ -61,7 +65,8 @@ pub async fn list_bank_accounts_inner(
     user_id: i64,
     filter: BankAccountFilter,
 ) -> Result<PaginatedResult<BankAccount>, AppError> {
-    let (page, per_page, offset) = normalize_pagination(filter.page, filter.per_page);
+    let (page, per_page, offset) =
+        normalize_pagination(filter.page, filter.per_page, DEFAULT_PER_PAGE, 100);
 
     let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM bank_accounts WHERE user_id = ?")
         .bind(user_id)
@@ -132,7 +137,7 @@ pub async fn get_bank_account_inner(
 }
 
 fn validate_bank_account_input(
-    input: BankAccountInput,
+    input: &BankAccountInput,
 ) -> Result<(String, Option<i64>, Option<i64>), AppError> {
     let mut v = ValidationBuilder::new();
     let bank_name = v.required_len("bank_name", &input.bank_name, 2, 255);
@@ -171,7 +176,7 @@ pub async fn create_bank_account_inner(
     input: BankAccountInput,
 ) -> Result<BankAccount, AppError> {
     let (bank_name, account_number, bank_check_deposit_number) =
-        validate_bank_account_input(input)?;
+        validate_bank_account_input(&input)?;
     let now = now_rails_timestamp();
 
     let res = sqlx::query(
@@ -198,7 +203,7 @@ pub async fn update_bank_account_inner(
 ) -> Result<BankAccount, AppError> {
     let _existing = get_bank_account_inner(pool, user_id, id).await?;
     let (bank_name, account_number, bank_check_deposit_number) =
-        validate_bank_account_input(input)?;
+        validate_bank_account_input(&input)?;
     let now = now_rails_timestamp();
 
     sqlx::query(
@@ -220,17 +225,11 @@ pub async fn update_bank_account_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{initialize_empty_schema_and_seed, resolve_active_user};
-    use sqlx::sqlite::SqlitePoolOptions;
+    use crate::test_support::setup_test_db;
 
     #[tokio::test]
     async fn validates_creates_updates_and_paginates_bank_accounts() {
-        let pool = SqlitePoolOptions::new()
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        initialize_empty_schema_and_seed(&pool).await.unwrap();
-        let (user, _) = resolve_active_user(&pool, None).await.unwrap();
+        let (pool, user, _) = setup_test_db().await;
 
         let err = create_bank_account_inner(
             &pool,
@@ -281,14 +280,14 @@ mod tests {
             target_id,
             BankAccountInput {
                 bank_name: "BNP Paribas".to_string(),
-                account_number: Some(987654),
+                account_number: Some(987_654),
                 bank_check_deposit_number: Some(42),
             },
         )
         .await
         .unwrap();
         assert_eq!(updated.bank_name.as_deref(), Some("BNP Paribas"));
-        assert_eq!(updated.account_number, Some(987654));
+        assert_eq!(updated.account_number, Some(987_654));
         assert_eq!(updated.bank_check_deposit_number, Some(42));
     }
 }

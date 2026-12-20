@@ -43,9 +43,13 @@ run = "pnpm lint"
 description = "Lint Rust code with clippy"
 run = 'cargo clippy --workspace --all-targets --all-features --profile "${CARGO_PROFILE:-dev}" -- -D warnings'
 
+[tasks."lint:arch"]
+description = "Check Rust module architecture with deslop-please"
+run = "deslop-please --lang rust"
+
 [tasks.lint]
-description = "Run frontend (oxlint) and Rust (clippy) linters"
-run = ["mise run lint:frontend", "mise run lint:rust"]
+description = "Run frontend (oxlint), Rust (clippy), and architecture linters"
+run = ["mise run lint:frontend", "mise run lint:rust", "mise run lint:arch"]
 
 [tasks."check:frontend"]
 description = "Typecheck frontend code with svelte-check"

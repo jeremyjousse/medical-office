@@ -32,19 +32,24 @@ See `docs/architecture.md` and `docs/database.md` for detailed diagrams and sche
 - `src-tauri/src/lib.rs`: Tauri composition root (`tauri::Builder`, dialog/process/updater plugins, native menu setup/events, `AppState` setup, command handler registration).
 - `src-tauri/src/menu.rs`: Native macOS menu bar (`App`, `File`, `Edit`, `View`, `Window`), `EN`/`FR` localization, `sync_native_menu` state sync, and `native-menu-action` event dispatch.
 - `src-tauri/src/db.rs`: `AppState` (`SqlitePool` + `active_user_id` behind `RwLock`), SQLite schema validation, empty DB creation/seeding, import/export (`VACUUM INTO`), and `settings.json` persistence in `app_data_dir`.
-- `src-tauri/src/models.rs`: Domain structs, filter/input DTOs, `RailsBool` / `RailsDecimal` SQLx codecs, integer-cents helpers, CSV/titlecase/date helpers.
-- `src-tauri/src/pdf.rs`: A4 PDF 1.4 generator (`Helvetica` + `WinAnsiEncoding` + JPEG XObject signatures) for bank deposit slips, payment listings, treatment invoices, and prescriptions.
+- `src-tauri/src/models.rs` (+ `src-tauri/src/models/views.rs`): Domain structs, shared view/report DTOs, `RailsBool` / `RailsDecimal` SQLx codecs, integer-cents helpers, pagination, and date helpers.
+- `src-tauri/src/pdf.rs` (+ `src-tauri/src/pdf/{builder,clinical_docs,reports}.rs`): A4 PDF 1.4 generator (`Helvetica` + `WinAnsiEncoding` + JPEG XObject signatures) for bank deposit slips, payment listings, treatment invoices, and prescriptions.
+- `src-tauri/src/platform.rs`: Cross-cutting macOS OS helpers (default viewer `open`, Apple Mail `osascript` draft automation, temp PDF viewer/mail async dispatch).
 - `src-tauri/Info.plist`: macOS bundle metadata (`NSAppleEventsUsageDescription` for Apple Mail draft automation).
 - `src-tauri/src/error.rs`: `AppError` (`Validation`, `Blocked`, `NotFound`, `Message`), `ValidationBuilder`, email/URL validators, and `escape_like_pattern`.
 - `src-tauri/src/seed.rs`: `SCHEMA_SQL` and the 251 `COUNTRIES_SEED` rows.
-- `src-tauri/src/commands/*.rs`: Domain command modules (`db_setup`, `office`, `practitioners`, `treatment_types`, `bank_accounts`, `patients`, `treatments`, `payments`, `bank_deposits`, `document_scans`, `prescriptions`).
+- `src-tauri/src/commands.rs` (+ `src-tauri/src/commands/*.rs`): Domain command modules (`db_setup`, `office`, `practitioners`, `treatment_types`, `bank_accounts`, `patients`, `treatments`, `payments`, `bank_deposits`, `document_scans`, `prescriptions`) using Rust 2018+ sibling submodules where split.
+- `src-tauri/src/test_support.rs` (`#[cfg(test)]`): Shared in-memory SQLite and DTO test fixtures.
 - `src-tauri/tests/e2e_verification.rs`: End-to-end SQLite import, CRUD, transaction, and schema compatibility test suite.
 
 **Backend Rules:**
 - Always scope user-owned queries by `user_id` via `state.require_active_context().await`.
 - Use bound SQLx parameters (`?`) and `escape_like_pattern` for `LIKE` queries; never interpolate user strings into SQL.
-- Wrap multi-step mutations (payments + treatment status recalculation, bank deposits + check status updates, CSV batch import, atomic file upload + DB insert) in SQLite transactions.
-- Never use `.unwrap()` / `.expect()` in production command handlers; propagate structured `AppError` or `String` errors cleanly.
+- Wrap multi-step mutations (payments + treatment status recalculation, bank deposits + check status updates, CSV batch import, atomic file upload + DB insert, treatment updates) in SQLite transactions; finalize old-file cleanup only after DB updates succeed.
+- Enforce workspace lints (`Cargo.toml` `[workspace.lints]` with `unsafe_code = "forbid"`, `clippy::pedantic`, and `unwrap_used` / `expect_used` / `panic` / `dbg_macro` / `await_holding_lock` denied in production, paired with `clippy.toml` test exemptions and `rustfmt.toml`). Never use `.unwrap()`, `.expect()`, `panic!()`, or `unreachable!()` in production code; use `AppError::validation_single` and UTF-8-safe `.get(..n)` slicing.
+- Offload blocking `std::fs` and `std::process::Command` operations via `tauri::async_runtime::spawn_blocking`, and drop `AppState::pool` / `RwLock` guards (e.g., via `require_pool()`) before any `.await`.
+- Annotate all inbound `*Input` and `*Filter` structs with `#[serde(deny_unknown_fields)]`.
+- Keep the module dependency graph strictly acyclic (`commands -> pdf -> models`, `commands -> platform -> {pdf, models, error}`), verified via `deslop-please --lang rust`.
 - **Data-Carrying Domain Enums** (`rust-best-practices` Rule 11): Model variant-specific domain rules with data-carrying Rust enums (e.g., `PrescriptionSpec`) at validation boundaries rather than parallel optional fields.
 
 ### Synchronization & Tooling Baseline
@@ -67,7 +72,8 @@ rtk mise run verify:rust     # format:check:rust + lint:rust + test
 # Individual mise tasks
 rtk mise run format:check    # oxfmt --check + cargo fmt --check
 rtk mise run format          # oxfmt --write + cargo fmt
-rtk mise run lint            # oxlint --deny-warnings + cargo clippy --workspace --all-targets --all-features -- -D warnings
+rtk mise run lint            # oxlint --deny-warnings + cargo clippy --workspace --all-targets --all-features + deslop-please
+rtk mise run lint:arch       # deslop-please --lang rust
 rtk mise run check           # svelte-check --fail-on-warnings + cargo check --workspace --all-targets --all-features
 rtk mise run test:scripts    # node --test .github/scripts/*.test.mjs
 rtk mise run test            # cargo nextest run --workspace --all-targets --all-features

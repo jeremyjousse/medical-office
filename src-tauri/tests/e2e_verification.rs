@@ -49,15 +49,16 @@ use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
 
-async fn snapshot_sqlite_master(db_path: &Path) -> BTreeMap<(String, String), String> {
+async fn snapshot_sqlite_master(
+    db_path: &Path,
+) -> Result<BTreeMap<(String, String), String>, sqlx::Error> {
     let opts = SqliteConnectOptions::new()
         .filename(db_path)
         .read_only(true);
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
         .connect_with(opts)
-        .await
-        .unwrap();
+        .await?;
 
     let rows = sqlx::query(
         "SELECT type, name, COALESCE(sql, '') AS sql
@@ -66,8 +67,7 @@ async fn snapshot_sqlite_master(db_path: &Path) -> BTreeMap<(String, String), St
          ORDER BY type, name",
     )
     .fetch_all(&pool)
-    .await
-    .unwrap();
+    .await?;
 
     pool.close().await;
 
@@ -78,10 +78,14 @@ async fn snapshot_sqlite_master(db_path: &Path) -> BTreeMap<(String, String), St
         let sql: String = r.get("sql");
         map.insert((typ, name), sql);
     }
-    map
+    Ok(map)
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Full end-to-end verification scenario across all domains and schema drift checks"
+)]
 async fn e2e_rails_sqlite_import_full_crud_and_zero_schema_drift() {
     let tmp = TempDir::new().unwrap();
     let legacy_db = tmp.path().join("rails_production_copy.sqlite3");
@@ -157,7 +161,7 @@ async fn e2e_rails_sqlite_import_full_crud_and_zero_schema_drift() {
         pool.close().await;
     }
 
-    let schema_before = snapshot_sqlite_master(&legacy_db).await;
+    let schema_before = snapshot_sqlite_master(&legacy_db).await.unwrap();
 
     // 2. Import legacy DB into AppState
     let app_dir = tmp.path().join("app_data");
@@ -281,7 +285,7 @@ async fn e2e_rails_sqlite_import_full_crud_and_zero_schema_drift() {
         user.id,
         BankAccountInput {
             bank_name: "Credit Mutuel".to_string(),
-            account_number: Some(123456789),
+            account_number: Some(123_456_789),
             bank_check_deposit_number: Some(41),
         },
     )
@@ -293,7 +297,7 @@ async fn e2e_rails_sqlite_import_full_crud_and_zero_schema_drift() {
         ba.id,
         BankAccountInput {
             bank_name: "Credit Mutuel Lyon".to_string(),
-            account_number: Some(123456789),
+            account_number: Some(123_456_789),
             bank_check_deposit_number: Some(41),
         },
     )
@@ -665,7 +669,7 @@ async fn e2e_rails_sqlite_import_full_crud_and_zero_schema_drift() {
     // 4. Export DB and verify zero schema drift against pre-import Rails DB
     let exported_db = tmp.path().join("exported.sqlite3");
     state.export_sqlite_db(&exported_db).await.unwrap();
-    let schema_after = snapshot_sqlite_master(&exported_db).await;
+    let schema_after = snapshot_sqlite_master(&exported_db).await.unwrap();
     assert_eq!(
         schema_before, schema_after,
         "Schema drift detected between imported Rails DB and exported DB"

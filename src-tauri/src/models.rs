@@ -1,3 +1,11 @@
+mod views;
+
+pub use views::{
+    BankCheckDepositRow, BankDepositDetail, BankDepositView, MedicalTreatmentView, PatientView,
+    PaymentListingDayGroup, PaymentListingFilter, PaymentListingResult, PaymentTypeTotal,
+    PaymentView,
+};
+
 use chrono::{NaiveDate, NaiveDateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::encode::IsNull;
@@ -53,14 +61,14 @@ impl<'r> Decode<'r, Sqlite> for RailsBool {
     }
 }
 
-impl<'q> Encode<'q, Sqlite> for RailsBool {
+impl Encode<'_, Sqlite> for RailsBool {
     fn encode_by_ref(&self, buf: &mut SqliteArgumentsBuffer) -> Result<IsNull, BoxDynError> {
         let val = if self.0 { "t" } else { "f" };
         <&str as Encode<Sqlite>>::encode_by_ref(&val, buf)
     }
 }
 
-pub fn parse_rails_bool_str(s: &str) -> bool {
+fn parse_rails_bool_str(s: &str) -> bool {
     matches!(
         s.trim().to_ascii_lowercase().as_str(),
         "t" | "true" | "1" | "yes" | "y" | "on"
@@ -102,6 +110,10 @@ impl<'r> Decode<'r, Sqlite> for RailsDecimal {
         match value.type_info().name() {
             "INTEGER" | "INT" | "INT4" | "INT8" | "BIGINT" => {
                 let n = <i64 as Decode<Sqlite>>::decode(value)?;
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "Legacy Rails decimal columns store currency amounts well within f64 53-bit precision"
+                )]
                 Ok(RailsDecimal(n as f64))
             }
             "TEXT" | "VARCHAR" => {
@@ -121,7 +133,7 @@ impl<'r> Decode<'r, Sqlite> for RailsDecimal {
     }
 }
 
-impl<'q> Encode<'q, Sqlite> for RailsDecimal {
+impl Encode<'_, Sqlite> for RailsDecimal {
     fn encode_by_ref(&self, buf: &mut SqliteArgumentsBuffer) -> Result<IsNull, BoxDynError> {
         <f64 as Encode<Sqlite>>::encode_by_ref(&self.0, buf)
     }
@@ -129,6 +141,7 @@ impl<'q> Encode<'q, Sqlite> for RailsDecimal {
 
 /// Parse a Rails SQLite date or datetime string into a `NaiveDate`.
 /// Handles `"YYYY-MM-DD"`, `"YYYY-MM-DD HH:MM:SS..."`, `"YYYY-MM-DDTHH:MM:SS..."`, and truncates >10 char `paid_at`.
+#[must_use]
 pub fn parse_rails_date(raw: &str) -> Option<NaiveDate> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -140,23 +153,20 @@ pub fn parse_rails_date(raw: &str) -> Option<NaiveDate> {
     if let Some(dt) = parse_rails_datetime(trimmed) {
         return Some(dt.date());
     }
-    if trimmed.len() >= 10 {
-        return NaiveDate::parse_from_str(&trimmed[..10], "%Y-%m-%d").ok();
+    if let Some(prefix) = trimmed.get(..10) {
+        return NaiveDate::parse_from_str(prefix, "%Y-%m-%d").ok();
     }
     None
 }
 
 /// Normalize a Rails date string to `"YYYY-MM-DD"` (used for `paid_at` / date fields).
+#[must_use]
 pub fn normalize_rails_date(raw: &str) -> Option<String> {
     parse_rails_date(raw).map(|d| d.format("%Y-%m-%d").to_string())
 }
 
 /// Parse Rails 4.2 SQLite timestamp formats (`"YYYY-MM-DD HH:MM:SS.ffffff"`, ISO8601, or date-only).
-pub fn parse_rails_datetime(raw: &str) -> Option<NaiveDateTime> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
+fn parse_rails_datetime(raw: &str) -> Option<NaiveDateTime> {
     const FORMATS: &[&str] = &[
         "%Y-%m-%d %H:%M:%S%.f",
         "%Y-%m-%d %H:%M:%S",
@@ -165,6 +175,10 @@ pub fn parse_rails_datetime(raw: &str) -> Option<NaiveDateTime> {
         "%Y-%m-%dT%H:%M:%S%.f",
         "%Y-%m-%dT%H:%M:%S",
     ];
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
     for fmt in FORMATS {
         if let Ok(dt) = NaiveDateTime::parse_from_str(trimmed, fmt) {
             return Some(dt);
@@ -177,80 +191,64 @@ pub fn parse_rails_datetime(raw: &str) -> Option<NaiveDateTime> {
 }
 
 /// Current UTC timestamp formatted as Rails 4.2 SQLite `datetime` (`YYYY-MM-DD HH:MM:SS.ffffff`).
+#[must_use]
 pub fn now_rails_timestamp() -> String {
     Utc::now().format("%Y-%m-%d %H:%M:%S%.6f").to_string()
 }
 
 /// Current local date formatted as `"YYYY-MM-DD"`.
+#[must_use]
 pub fn today_date_str() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
 /// Exact integer-cent conversion for decimal comparisons (`sum(payments) == price`).
+#[must_use]
 pub fn to_cents(amount: f64) -> i64 {
-    (amount * 100.0).round() as i64
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "Monetary amounts in cents are bounded far below i64::MAX"
+    )]
+    {
+        (amount * 100.0).round() as i64
+    }
 }
 
+#[must_use]
 pub fn from_cents(cents: i64) -> f64 {
-    cents as f64 / 100.0
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "Monetary amounts in cents are bounded well within f64 53-bit integer precision"
+    )]
+    {
+        cents as f64 / 100.0
+    }
 }
 
-pub fn sum_cents(amounts: &[f64]) -> i64 {
+#[cfg(test)]
+fn sum_cents(amounts: &[f64]) -> i64 {
     amounts.iter().map(|&a| to_cents(a)).sum()
 }
 
-pub fn amounts_equal(a: f64, b: f64) -> bool {
+#[cfg(test)]
+fn amounts_equal(a: f64, b: f64) -> bool {
     to_cents(a) == to_cents(b)
 }
 
 pub const DEFAULT_PER_PAGE: i64 = 8;
 pub const MAX_LISTING_PER_PAGE: i64 = 10_000_000;
 
-pub fn normalize_pagination(page: Option<i64>, per_page: Option<i64>) -> (i64, i64, i64) {
-    let per_page = per_page.unwrap_or(DEFAULT_PER_PAGE).clamp(1, 100);
-    let page = page.unwrap_or(1).max(1);
-    let offset = (page - 1) * per_page;
-    (page, per_page, offset)
-}
-
-pub fn normalize_listing_pagination(
+#[must_use]
+pub fn normalize_pagination(
     page: Option<i64>,
     per_page: Option<i64>,
     default_per_page: i64,
+    max_per_page: i64,
 ) -> (i64, i64, i64) {
-    let per_page = per_page
-        .unwrap_or(default_per_page)
-        .clamp(1, MAX_LISTING_PER_PAGE);
+    let per_page = per_page.unwrap_or(default_per_page).clamp(1, max_per_page);
     let page = page.unwrap_or(1).max(1);
     let offset = (page - 1) * per_page;
     (page, per_page, offset)
-}
-
-/// Word capitalization matching Rails `Patient#set_first_name_and_last_name_uppercase` (`gsub(/\b(\w)/)`).
-pub fn titlecase_words(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut at_word_start = true;
-    for ch in raw.chars() {
-        if ch.is_alphanumeric() {
-            if at_word_start {
-                for upper in ch.to_uppercase() {
-                    out.push(upper);
-                }
-                at_word_start = false;
-            } else {
-                out.push(ch);
-            }
-        } else {
-            out.push(ch);
-            at_word_start = true;
-        }
-    }
-    out
-}
-
-/// HTML entity escaping matching Ruby `CGI::escapeHTML`.
-pub fn escape_html_rails(raw: &str) -> String {
-    html_escape::encode_double_quoted_attribute(raw).replace('\'', "&#39;")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -481,6 +479,18 @@ mod tests {
     }
 
     #[test]
+    fn handles_multibyte_utf8_in_parse_rails_date_without_panicking() {
+        // Byte offset 10 falls inside the 3-byte '€' character
+        assert_eq!(parse_rails_date("2026-04-0€extra"), None);
+        assert_eq!(parse_rails_date("éééééééééé"), None);
+        assert_eq!(parse_rails_date("🎉2026-04-01"), None);
+        assert_eq!(
+            normalize_rails_date("2026-04-01 🎉"),
+            Some("2026-04-01".to_string())
+        );
+    }
+
+    #[test]
     fn handles_cents_arithmetic_without_float_drift() {
         let payments = [19.99, 20.01, 10.00];
         assert_eq!(sum_cents(&payments), 5000);
@@ -490,34 +500,39 @@ mod tests {
     }
 
     #[test]
-    fn titlecases_words_and_escapes_html_rails_style() {
-        assert_eq!(titlecase_words("jean-pierre"), "Jean-Pierre");
-        assert_eq!(titlecase_words("10 rue de la paix"), "10 Rue De La Paix");
-        assert_eq!(titlecase_words("école d'art"), "École D'Art");
-        assert_eq!(titlecase_words("McDonald"), "McDonald");
-        assert_eq!(titlecase_words(""), "");
-
+    fn normalizes_pagination_including_all() {
         assert_eq!(
-            escape_html_rails(r#"A & B <tag> "q" 's' 1980/05/12"#),
-            "A &amp; B &lt;tag&gt; &quot;q&quot; &#39;s&#39; 1980/05/12"
+            normalize_pagination(None, None, DEFAULT_PER_PAGE, 100),
+            (1, 8, 0)
         );
-    }
-
-    #[test]
-    fn normalizes_listing_pagination_including_all() {
-        assert_eq!(normalize_listing_pagination(None, None, 10), (1, 10, 0));
         assert_eq!(
-            normalize_listing_pagination(Some(3), Some(20), 10),
+            normalize_pagination(Some(3), Some(20), 10, MAX_LISTING_PER_PAGE),
             (3, 20, 40)
         );
         assert_eq!(
-            normalize_listing_pagination(Some(1), Some(10_000_000), 10),
-            (1, 10_000_000, 0)
+            normalize_pagination(
+                Some(1),
+                Some(MAX_LISTING_PER_PAGE),
+                10,
+                MAX_LISTING_PER_PAGE
+            ),
+            (1, MAX_LISTING_PER_PAGE, 0)
         );
     }
 
     #[tokio::test]
     async fn decodes_rails_sqlite_booleans_and_decimals() {
+        #[derive(sqlx::FromRow)]
+        struct Row {
+            id: i64,
+            b1: Option<RailsBool>,
+            b2: Option<RailsBool>,
+            b3: Option<RailsBool>,
+            d1: Option<RailsDecimal>,
+            d2: Option<RailsDecimal>,
+            d3: Option<RailsDecimal>,
+        }
+
         let pool = SqlitePoolOptions::new()
             .connect("sqlite::memory:")
             .await
@@ -543,17 +558,6 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-
-        #[derive(sqlx::FromRow)]
-        struct Row {
-            id: i64,
-            b1: Option<RailsBool>,
-            b2: Option<RailsBool>,
-            b3: Option<RailsBool>,
-            d1: Option<RailsDecimal>,
-            d2: Option<RailsDecimal>,
-            d3: Option<RailsDecimal>,
-        }
 
         let rows: Vec<Row> = sqlx::query_as("SELECT * FROM t ORDER BY id")
             .fetch_all(&pool)

@@ -49,6 +49,7 @@ pub struct AppState {
 }
 
 impl AppState {
+    #[must_use]
     pub fn new(app_data_dir: PathBuf) -> Self {
         Self {
             app_data_dir,
@@ -57,69 +58,107 @@ impl AppState {
         }
     }
 
+    #[must_use]
     pub fn db_file_path(&self) -> PathBuf {
         self.app_data_dir.join(DB_FILENAME)
     }
 
+    #[must_use]
     pub fn settings_file_path(&self) -> PathBuf {
         self.app_data_dir.join(SETTINGS_FILENAME)
     }
 
     pub async fn init_from_saved_settings(&self) -> Result<DbStatus, String> {
         let settings_path = self.settings_file_path();
-        if !settings_path.exists() {
-            return Ok(uninitialized_status());
-        }
+        let maybe_settings =
+            tauri::async_runtime::spawn_blocking(move || -> Result<Option<Settings>, String> {
+                if !settings_path.exists() {
+                    return Ok(None);
+                }
+                let raw = fs::read_to_string(&settings_path)
+                    .map_err(|e| format!("Failed to read settings: {e}"))?;
+                let settings: Settings = serde_json::from_str(&raw)
+                    .map_err(|e| format!("Failed to parse settings: {e}"))?;
+                let db_path = PathBuf::from(&settings.db_path);
+                if !db_path.exists() {
+                    return Ok(None);
+                }
+                Ok(Some(settings))
+            })
+            .await
+            .map_err(|e| format!("Failed to load settings task: {e}"))??;
 
-        let raw = fs::read_to_string(&settings_path)
-            .map_err(|e| format!("Failed to read settings: {e}"))?;
-        let settings: Settings =
-            serde_json::from_str(&raw).map_err(|e| format!("Failed to parse settings: {e}"))?;
+        let Some(settings) = maybe_settings else {
+            return Ok(uninitialized_status());
+        };
 
         let db_path = PathBuf::from(&settings.db_path);
-        if !db_path.exists() {
-            return Ok(uninitialized_status());
-        }
-
         self.open_existing_db(&db_path, settings.active_user_id)
             .await
     }
 
     pub async fn import_sqlite_db(&self, source_path: &Path) -> Result<DbStatus, String> {
-        if !source_path.exists() || !source_path.is_file() {
+        let source_owned = source_path.to_path_buf();
+        let exists = tauri::async_runtime::spawn_blocking(move || {
+            source_owned.exists() && source_owned.is_file()
+        })
+        .await
+        .map_err(|e| format!("Failed to inspect source database: {e}"))?;
+        if !exists {
             return Err("Selected database file does not exist.".to_string());
         }
 
         validate_sqlite_schema(source_path).await?;
 
-        fs::create_dir_all(&self.app_data_dir)
-            .map_err(|e| format!("Failed to create app data directory: {e}"))?;
-
         let target_path = self.db_file_path();
         if source_path == target_path {
+            let app_data_dir = self.app_data_dir.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                fs::create_dir_all(&app_data_dir)
+                    .map_err(|e| format!("Failed to create app data directory: {e}"))
+            })
+            .await
+            .map_err(|e| format!("Failed to prepare app data directory: {e}"))??;
             return self.open_existing_db(&target_path, None).await;
         }
 
         self.close_pool().await;
-        remove_sqlite_sidecars(&target_path);
 
-        fs::copy(source_path, &target_path)
-            .map_err(|e| format!("Failed to copy SQLite database: {e}"))?;
+        let app_data_dir = self.app_data_dir.clone();
+        let src_copy = source_path.to_path_buf();
+        let target_copy = target_path.clone();
+        tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+            fs::create_dir_all(&app_data_dir)
+                .map_err(|e| format!("Failed to create app data directory: {e}"))?;
+            remove_sqlite_sidecars(&target_copy);
+            fs::copy(&src_copy, &target_copy)
+                .map_err(|e| format!("Failed to copy SQLite database: {e}"))?;
+            Ok(())
+        })
+        .await
+        .map_err(|e| format!("Failed to copy SQLite database task: {e}"))??;
 
         self.open_existing_db(&target_path, None).await
     }
 
     pub async fn create_empty_db(&self) -> Result<DbStatus, String> {
-        fs::create_dir_all(&self.app_data_dir)
-            .map_err(|e| format!("Failed to create app data directory: {e}"))?;
-
         let target_path = self.db_file_path();
         self.close_pool().await;
-        remove_sqlite_sidecars(&target_path);
-        if target_path.exists() {
-            fs::remove_file(&target_path)
-                .map_err(|e| format!("Failed to replace existing database: {e}"))?;
-        }
+
+        let app_data_dir = self.app_data_dir.clone();
+        let target_copy = target_path.clone();
+        tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+            fs::create_dir_all(&app_data_dir)
+                .map_err(|e| format!("Failed to create app data directory: {e}"))?;
+            remove_sqlite_sidecars(&target_copy);
+            if target_copy.exists() {
+                fs::remove_file(&target_copy)
+                    .map_err(|e| format!("Failed to replace existing database: {e}"))?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| format!("Failed to prepare database directory: {e}"))??;
 
         let opts = SqliteConnectOptions::new()
             .filename(&target_path)
@@ -137,15 +176,21 @@ impl AppState {
     }
 
     pub async fn export_sqlite_db(&self, dest_path: &Path) -> Result<(), String> {
-        let pool_guard = self.pool.read().await;
-        let pool = pool_guard
-            .as_ref()
-            .ok_or_else(|| "No active database to export.".to_string())?;
+        let pool = self
+            .require_pool()
+            .await
+            .map_err(|_| "No active database to export.".to_string())?;
 
-        if dest_path.exists() {
-            fs::remove_file(dest_path)
-                .map_err(|e| format!("Failed to overwrite destination file: {e}"))?;
-        }
+        let dest_owned = dest_path.to_path_buf();
+        tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+            if dest_owned.exists() {
+                fs::remove_file(&dest_owned)
+                    .map_err(|e| format!("Failed to overwrite destination file: {e}"))?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| format!("Failed to prepare destination path: {e}"))??;
 
         let dest_str = dest_path
             .to_str()
@@ -153,7 +198,7 @@ impl AppState {
 
         sqlx::query("VACUUM INTO ?")
             .bind(dest_str)
-            .execute(pool)
+            .execute(&pool)
             .await
             .map_err(|e| format!("Failed to export database: {e}"))?;
 
@@ -161,51 +206,50 @@ impl AppState {
     }
 
     pub async fn list_users(&self) -> Result<Vec<User>, String> {
-        let pool_guard = self.pool.read().await;
-        let pool = pool_guard
-            .as_ref()
-            .ok_or_else(|| "Database is not initialized.".to_string())?;
+        let pool = self.require_pool().await?;
 
         sqlx::query_as::<_, User>(
             "SELECT id, email, office_id, created_at, updated_at FROM users ORDER BY id ASC",
         )
-        .fetch_all(pool)
+        .fetch_all(&pool)
         .await
         .map_err(|e| format!("Failed to list users: {e}"))
     }
 
     pub async fn switch_user(&self, user_id: i64) -> Result<DbStatus, String> {
-        let pool_guard = self.pool.read().await;
-        let pool = pool_guard
-            .as_ref()
-            .ok_or_else(|| "Database is not initialized.".to_string())?;
+        let pool = self.require_pool().await?;
 
         let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE id = ?")
             .bind(user_id)
-            .fetch_optional(pool)
+            .fetch_optional(&pool)
             .await
             .map_err(|e| format!("Failed to check user {user_id}: {e}"))?;
         if exists.is_none() {
             return Err(format!("User {user_id} does not exist."));
         }
 
-        let (user, office) = resolve_active_user(pool, Some(user_id)).await?;
+        let (user, office) = resolve_active_user(&pool, Some(user_id)).await?;
         *self.active_user_id.write().await = Some(user.id);
-        self.save_settings(&self.db_file_path(), Some(user.id))?;
+        let db_path = self.db_file_path();
+        self.save_settings_async(&db_path, Some(user.id)).await?;
 
-        let users_count = count_users(pool).await?;
-        Ok(build_status(self.db_file_path(), user, office, users_count))
+        let users_count = count_users(&pool).await?;
+        Ok(build_status(&db_path, user, office, users_count))
     }
 
     pub async fn get_db_status(&self) -> Result<DbStatus, String> {
-        let pool_guard = self.pool.read().await;
-        let Some(pool) = pool_guard.as_ref() else {
+        let Some(pool) = self.pool.read().await.clone() else {
             return Ok(uninitialized_status());
         };
         let preferred_user_id = *self.active_user_id.read().await;
-        let (user, office) = resolve_active_user(pool, preferred_user_id).await?;
-        let users_count = count_users(pool).await?;
-        Ok(build_status(self.db_file_path(), user, office, users_count))
+        let (user, office) = resolve_active_user(&pool, preferred_user_id).await?;
+        let users_count = count_users(&pool).await?;
+        Ok(build_status(
+            &self.db_file_path(),
+            user,
+            office,
+            users_count,
+        ))
     }
 
     pub async fn require_pool(&self) -> Result<SqlitePool, String> {
@@ -257,35 +301,41 @@ impl AppState {
 
         *self.pool.write().await = Some(pool);
         *self.active_user_id.write().await = Some(user_id);
-        self.save_settings(db_path, Some(user_id))?;
+        self.save_settings_async(db_path, Some(user_id)).await?;
 
-        Ok(build_status(
-            db_path.to_path_buf(),
-            user,
-            office,
-            users_count,
-        ))
+        Ok(build_status(db_path, user, office, users_count))
     }
 
     async fn close_pool(&self) {
-        if let Some(old_pool) = self.pool.write().await.take() {
-            old_pool.close().await;
+        let old_pool = self.pool.write().await.take();
+        if let Some(pool) = old_pool {
+            pool.close().await;
         }
         *self.active_user_id.write().await = None;
     }
 
-    fn save_settings(&self, db_path: &Path, active_user_id: Option<i64>) -> Result<(), String> {
-        fs::create_dir_all(&self.app_data_dir)
-            .map_err(|e| format!("Failed to create app data directory: {e}"))?;
+    async fn save_settings_async(
+        &self,
+        db_path: &Path,
+        active_user_id: Option<i64>,
+    ) -> Result<(), String> {
+        let app_data_dir = self.app_data_dir.clone();
+        let settings_path = self.settings_file_path();
         let settings = Settings {
             db_path: db_path.to_string_lossy().to_string(),
             active_user_id,
         };
-        let json = serde_json::to_string_pretty(&settings)
-            .map_err(|e| format!("Failed to serialize settings: {e}"))?;
-        fs::write(self.settings_file_path(), json)
-            .map_err(|e| format!("Failed to write settings: {e}"))?;
-        Ok(())
+        tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+            fs::create_dir_all(&app_data_dir)
+                .map_err(|e| format!("Failed to create app data directory: {e}"))?;
+            let json = serde_json::to_string_pretty(&settings)
+                .map_err(|e| format!("Failed to serialize settings: {e}"))?;
+            fs::write(&settings_path, json)
+                .map_err(|e| format!("Failed to write settings: {e}"))?;
+            Ok(())
+        })
+        .await
+        .map_err(|e| format!("Failed to save settings task: {e}"))?
     }
 }
 
@@ -486,29 +536,28 @@ pub async fn resolve_active_user(
         .map_err(|e| format!("Failed to query default user: {e}"))?;
     }
 
-    let mut user = match user {
-        Some(u) => u,
-        None => {
-            let now = now_rails_timestamp();
-            let office_id = create_empty_office(pool).await?;
-            let res = sqlx::query(
-                "INSERT INTO users (email, encrypted_password, sign_in_count, created_at, updated_at, office_id) VALUES (?, '', 0, ?, ?, ?)",
-            )
-            .bind("local@medical-office.app")
-            .bind(&now)
-            .bind(&now)
-            .bind(office_id)
-            .execute(pool)
-            .await
-            .map_err(|e| format!("Failed to insert fallback user: {e}"))?;
+    let mut user = if let Some(u) = user {
+        u
+    } else {
+        let now = now_rails_timestamp();
+        let office_id = create_empty_office(pool).await?;
+        let res = sqlx::query(
+            "INSERT INTO users (email, encrypted_password, sign_in_count, created_at, updated_at, office_id) VALUES (?, '', 0, ?, ?, ?)",
+        )
+        .bind("local@medical-office.app")
+        .bind(&now)
+        .bind(&now)
+        .bind(office_id)
+        .execute(pool)
+        .await
+        .map_err(|e| format!("Failed to insert fallback user: {e}"))?;
 
-            User {
-                id: res.last_insert_rowid(),
-                email: "local@medical-office.app".to_string(),
-                office_id: Some(office_id),
-                created_at: Some(now.clone()),
-                updated_at: Some(now),
-            }
+        User {
+            id: res.last_insert_rowid(),
+            email: "local@medical-office.app".to_string(),
+            office_id: Some(office_id),
+            created_at: Some(now.clone()),
+            updated_at: Some(now),
         }
     };
 
@@ -568,8 +617,9 @@ async fn count_users(pool: &SqlitePool) -> Result<i64, String> {
         .map_err(|e| format!("Failed to count users: {e}"))
 }
 
+#[must_use]
 pub fn is_office_incomplete(office: &Office) -> bool {
-    let is_blank = |s: &Option<String>| s.as_deref().map(|v| v.trim().is_empty()).unwrap_or(true);
+    let is_blank = |s: &Option<String>| s.as_deref().is_none_or(|v| v.trim().is_empty());
     is_blank(&office.name)
         || is_blank(&office.address)
         || is_blank(&office.postal_code)
@@ -579,7 +629,7 @@ pub fn is_office_incomplete(office: &Office) -> bool {
         || is_blank(&office.email)
 }
 
-fn build_status(db_path: PathBuf, user: User, office: Office, users_count: i64) -> DbStatus {
+fn build_status(db_path: &Path, user: User, office: Office, users_count: i64) -> DbStatus {
     let needs_office_setup = is_office_incomplete(&office);
 
     DbStatus {

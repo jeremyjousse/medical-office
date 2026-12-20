@@ -28,6 +28,7 @@ pub struct MenuLabels {
 }
 
 impl MenuLabels {
+    #[must_use]
     pub fn for_locale(locale: &str) -> Self {
         if locale.eq_ignore_ascii_case("fr") {
             Self {
@@ -53,6 +54,7 @@ impl MenuLabels {
     }
 }
 
+#[must_use]
 pub fn action_for_menu_id(id: &str) -> Option<NativeMenuAction> {
     match id {
         MENU_ID_CHECK_UPDATES => Some(NativeMenuAction::CheckUpdates),
