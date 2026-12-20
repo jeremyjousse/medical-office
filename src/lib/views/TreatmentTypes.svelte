@@ -266,11 +266,11 @@
                       </button>
                     </td>
                     <td>{item.name ?? ''}</td>
-                    <td
-                      >{item.price !== null && item.price !== undefined
+                    <td>
+                      {item.price !== null && item.price !== undefined
                         ? item.price.toFixed(2)
-                        : '—'}</td
-                    >
+                        : '—'}
+                    </td>
                     <td class="whitespace-nowrap">
                       <div class="flex items-center gap-1">
                         <button
