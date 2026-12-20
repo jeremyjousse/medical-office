@@ -10,6 +10,19 @@
 
 * **treatments:** open detail modal after creation with conditional payment flow ([60743f0](https://github.com/jeremyjousse/medical-office/commit/60743f02a1293aff261314726dff551fa21f9ac1)), closes [#58](https://github.com/jeremyjousse/medical-office/issues/58)
 
+## [0.9.0](https://github.com/jeremyjousse/medical-office/compare/0.8.0...0.9.0) (2026-12-20)
+
+
+### Features
+
+* **prescriptions:** add prescription management, office signature, and patient grade ([2bbb622](https://github.com/jeremyjousse/medical-office/commit/2bbb6225539a44975496bdbc69ae53e11c35ce13))
+* **prescriptions:** add prescription management, office signature, and patient grade ([fbcec50](https://github.com/jeremyjousse/medical-office/commit/fbcec505fa500e6579b890df29e85a1888310d1c))
+
+
+### Bug Fixes
+
+* **release:** make semantic-release deterministic and self-healing ([305ba28](https://github.com/jeremyjousse/medical-office/commit/305ba28f48324c944d0b10dc99118c099b8d71c6))
+
 ## [0.7.1](https://github.com/jeremyjousse/medical-office/compare/0.7.0...0.7.1) (2026-12-02)
 
 ### Bug Fixes
