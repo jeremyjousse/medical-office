@@ -223,12 +223,12 @@
 
     {#if fixedMedicalTreatmentId}
       <div class="bg-base-200/60 rounded-lg px-3 py-2 text-sm">
-        <span class="text-base-content/70 font-medium"
-          >{appState.tr('paymentMedicalTreatment')}:</span
-        >
-        <span class="ml-1 font-semibold"
-          >{fixedTreatmentLabel ?? `#${fixedMedicalTreatmentId}`}</span
-        >
+        <span class="text-base-content/70 font-medium">
+          {appState.tr('paymentMedicalTreatment')}:
+        </span>
+        <span class="ml-1 font-semibold">
+          {fixedTreatmentLabel ?? `#${fixedMedicalTreatmentId}`}
+        </span>
       </div>
     {:else}
       <div>

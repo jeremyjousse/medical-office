@@ -897,11 +897,9 @@
             {#each detailData.payments as pay (pay.id)}
               <tr>
                 <td>{pay.paid_at ?? ''}</td>
-                <td
-                  >{pay.amount !== null && pay.amount !== undefined
-                    ? pay.amount.toFixed(2)
-                    : '—'}</td
-                >
+                <td>
+                  {pay.amount !== null && pay.amount !== undefined ? pay.amount.toFixed(2) : '—'}
+                </td>
               </tr>
             {/each}
           </tbody>
