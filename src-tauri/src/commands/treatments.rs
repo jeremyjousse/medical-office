@@ -1,3 +1,4 @@
+use crate::commands::office::load_office_signature_for_pdf;
 use crate::commands::patients::get_patient_inner;
 use crate::commands::treatment_types::get_treatment_type_inner;
 use crate::db::AppState;
@@ -7,7 +8,8 @@ use crate::models::{
     MedicalTreatmentType, Office, PaginatedResult, Payment, RailsDecimal,
 };
 use crate::pdf::{
-    build_treatment_invoice_pdf, format_slip_date, write_temp_pdf, PdfLocale, TreatmentInvoiceData,
+    build_treatment_invoice_pdf, format_slip_date, write_temp_pdf, PdfLocale, PdfSignatureImage,
+    TreatmentInvoiceData,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
@@ -165,9 +167,18 @@ pub async fn send_treatment_invoice_mail(
 ) -> Result<(), AppError> {
     let (pool, user, office) = state.require_active_context().await?;
     let pdf_locale = PdfLocale::from_opt(locale.as_deref());
-    let prepared = prepare_treatment_invoice_inner(&pool, user.id, office, id, pdf_locale).await?;
-    let path = write_temp_pdf(&format!("treatment-invoice-{id}"), &prepared.pdf_bytes)?;
+    let app_data_dir = state.app_data_dir.clone();
+    let office_for_sig = office.clone();
+    let signature = tauri::async_runtime::spawn_blocking(move || {
+        load_office_signature_for_pdf(&app_data_dir, &office_for_sig)
+    })
+    .await
+    .map_err(|e| AppError::message(format!("Failed to load office signature: {e}")))?;
+
+    let prepared =
+        prepare_treatment_invoice_inner(&pool, user.id, office, id, pdf_locale, signature).await?;
     tauri::async_runtime::spawn_blocking(move || {
+        let path = write_temp_pdf(&format!("treatment-invoice-{id}"), &prepared.pdf_bytes)?;
         open_apple_mail_draft(
             &prepared.recipient_email,
             &prepared.subject,
@@ -604,6 +615,7 @@ pub async fn prepare_treatment_invoice_inner(
     office: Office,
     id: i64,
     locale: PdfLocale,
+    signature: Option<PdfSignatureImage>,
 ) -> Result<PreparedTreatmentInvoice, AppError> {
     let detail = get_treatment_detail_inner(pool, user_id, id).await?;
     let patient_id = detail
@@ -690,6 +702,7 @@ pub async fn prepare_treatment_invoice_inner(
         patient,
         treatment: detail.treatment,
         payments: detail.payments,
+        signature,
     };
     let pdf_bytes = build_treatment_invoice_pdf(&invoice_data, locale);
 
@@ -702,7 +715,7 @@ pub async fn prepare_treatment_invoice_inner(
 }
 
 #[cfg(target_os = "macos")]
-fn open_apple_mail_draft(
+pub(crate) fn open_apple_mail_draft(
     recipient: &str,
     subject: &str,
     body: &str,
@@ -751,7 +764,7 @@ end run"#;
 }
 
 #[cfg(not(target_os = "macos"))]
-fn open_apple_mail_draft(
+pub(crate) fn open_apple_mail_draft(
     _recipient: &str,
     _subject: &str,
     _body: &str,
@@ -803,6 +816,7 @@ mod tests {
                 universal_healthcare_coverage: false,
                 long_duration_disease: false,
                 diabete_network_id: None,
+                pod_grade: None,
             },
         )
         .await
@@ -1020,6 +1034,7 @@ mod tests {
             office.clone(),
             t_no_email.id,
             PdfLocale::Fr,
+            None,
         )
         .await
         .unwrap_err();
@@ -1041,6 +1056,7 @@ mod tests {
             office.clone(),
             t_no_email.id,
             PdfLocale::En,
+            None,
         )
         .await
         .unwrap_err();
@@ -1075,6 +1091,7 @@ mod tests {
                 universal_healthcare_coverage: false,
                 long_duration_disease: false,
                 diabete_network_id: None,
+                pod_grade: None,
             },
         )
         .await
@@ -1104,6 +1121,7 @@ mod tests {
             named_office.clone(),
             t_ok.id,
             PdfLocale::Fr,
+            None,
         )
         .await
         .unwrap();
@@ -1114,10 +1132,16 @@ mod tests {
         assert!(prepared_fr.body.contains("Cabinet Lyon"));
         assert!(prepared_fr.pdf_bytes.starts_with(b"%PDF-1.4\n"));
 
-        let prepared_en =
-            prepare_treatment_invoice_inner(&pool, user_id, named_office, t_ok.id, PdfLocale::En)
-                .await
-                .unwrap();
+        let prepared_en = prepare_treatment_invoice_inner(
+            &pool,
+            user_id,
+            named_office,
+            t_ok.id,
+            PdfLocale::En,
+            None,
+        )
+        .await
+        .unwrap();
         assert!(prepared_en.subject.contains("Invoice"));
         assert!(prepared_en.body.contains("Hello Claire Bernard,"));
         assert!(prepared_en.pdf_bytes.starts_with(b"%PDF-1.4\n"));
@@ -1128,19 +1152,11 @@ mod tests {
             user_id + 999,
             Office {
                 id: 1,
-                name: None,
-                address: None,
-                city: None,
-                postal_code: None,
-                country_id: None,
-                phone: None,
-                website: None,
-                email: None,
-                created_at: None,
-                updated_at: None,
+                ..Default::default()
             },
             t_ok.id,
             PdfLocale::En,
+            None,
         )
         .await
         .unwrap_err();

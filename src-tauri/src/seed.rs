@@ -74,6 +74,12 @@ CREATE TABLE IF NOT EXISTS "offices" (
   "phone" varchar,
   "website" varchar,
   "email" varchar,
+  "practitioner_last_name" varchar,
+  "practitioner_first_name" varchar,
+  "practitioner_title" varchar,
+  "adeli_number" varchar,
+  "rpps_number" varchar,
+  "signature_file" varchar,
   "created_at" datetime,
   "updated_at" datetime
 );
@@ -101,10 +107,27 @@ CREATE TABLE IF NOT EXISTS "patients" (
   "universal_healthcare_coverage" boolean,
   "long_duration_disease" boolean,
   "diabete_network_id" integer,
+  "pod_grade" integer,
   "user_id" integer,
   "created_at" datetime,
   "updated_at" datetime
 );
+
+CREATE TABLE IF NOT EXISTS "prescriptions" (
+  "id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+  "user_id" integer NOT NULL,
+  "patient_id" integer NOT NULL,
+  "prescription_type" varchar NOT NULL,
+  "date" date NOT NULL,
+  "pod_grade" integer,
+  "care_location" varchar,
+  "annual_sessions" integer,
+  "note" text,
+  "created_at" datetime,
+  "updated_at" datetime
+);
+CREATE INDEX IF NOT EXISTS "index_prescriptions_on_patient_id" ON "prescriptions" ("patient_id");
+CREATE INDEX IF NOT EXISTS "index_prescriptions_on_user_id" ON "prescriptions" ("user_id");
 
 CREATE TABLE IF NOT EXISTS "payment_bank_checks" (
   "id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,

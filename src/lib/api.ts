@@ -24,8 +24,20 @@ export interface Office {
   phone: string | null;
   website: string | null;
   email: string | null;
+  practitioner_last_name: string | null;
+  practitioner_first_name: string | null;
+  practitioner_title: string | null;
+  adeli_number: string | null;
+  rpps_number: string | null;
+  signature_file: string | null;
   created_at: string | null;
   updated_at: string | null;
+}
+
+export interface OfficeSignatureView {
+  signature_file: string | null;
+  signature_path: string | null;
+  signature_exists: boolean;
 }
 
 export interface DbStatus {
@@ -58,6 +70,11 @@ export interface OfficeInput {
   phone: string;
   website: string | null;
   email: string;
+  practitioner_last_name: string | null;
+  practitioner_first_name: string | null;
+  practitioner_title: string | null;
+  adeli_number: string | null;
+  rpps_number: string | null;
 }
 
 export interface PractitionerView {
@@ -171,6 +188,7 @@ export interface PatientView {
   universal_healthcare_coverage: boolean | null;
   long_duration_disease: boolean | null;
   diabete_network_id: number | null;
+  pod_grade: number | null;
   user_id: number | null;
   created_at: string | null;
   updated_at: string | null;
@@ -224,6 +242,7 @@ export interface PatientInput {
   universal_healthcare_coverage: boolean;
   long_duration_disease: boolean;
   diabete_network_id: number | null;
+  pod_grade: number | null;
 }
 
 export interface ImportPatientsResult {
@@ -442,6 +461,32 @@ export interface CreateDocumentScanInput {
   source_path: string;
 }
 
+export type PrescriptionType = 'orthopedic_insoles' | 'pod_gradation';
+export type CareLocation = 'DOMICILE' | 'CABINET';
+
+export interface Prescription {
+  id: number;
+  user_id: number;
+  patient_id: number;
+  prescription_type: PrescriptionType | string;
+  date: string;
+  pod_grade: number | null;
+  care_location: CareLocation | string | null;
+  annual_sessions: number | null;
+  note: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface CreatePrescriptionInput {
+  patient_id: number;
+  prescription_type: PrescriptionType;
+  date: string;
+  care_location: CareLocation | null;
+  annual_sessions: number | null;
+  note: string | null;
+}
+
 export interface PaginatedResult<T> {
   items: T[];
   page: number;
@@ -544,6 +589,14 @@ export async function pickDocumentScanFile(): Promise<string | null> {
   return typeof selected === 'string' ? selected : null;
 }
 
+export async function pickSignatureImageFile(): Promise<string | null> {
+  const selected = await open({
+    multiple: false,
+    filters: [{ name: 'Signature Image', extensions: ['png', 'jpg', 'jpeg'] }],
+  });
+  return typeof selected === 'string' ? selected : null;
+}
+
 export function scanAssetUrl(filePath: string): string {
   return convertFileSrc(filePath);
 }
@@ -553,6 +606,10 @@ export const getHomeSummary = () => invoke<HomeSummary>('get_home_summary');
 export const listCountries = () => invoke<Country[]>('list_countries');
 export const getOffice = () => invoke<Office>('get_office');
 export const updateOffice = (input: OfficeInput) => invoke<Office>('update_office', { input });
+export const getOfficeSignature = () => invoke<OfficeSignatureView>('get_office_signature');
+export const uploadOfficeSignature = (sourcePath: string) =>
+  invoke<OfficeSignatureView>('upload_office_signature', { sourcePath });
+export const removeOfficeSignature = () => invoke<OfficeSignatureView>('remove_office_signature');
 
 // Practitioners
 export const listPractitioners = (filter: PractitionerFilter) =>
@@ -653,6 +710,17 @@ export const createDocumentScan = (input: CreateDocumentScanInput) =>
   invoke<DocumentScanView>('create_document_scan', { input });
 export const openDocumentScanInViewer = (id: number) =>
   invoke<void>('open_document_scan_in_viewer', { id });
+
+// Prescriptions
+export const listPrescriptions = (patientId: number) =>
+  invoke<Prescription[]>('list_prescriptions', { patientId });
+export const createPrescription = (input: CreatePrescriptionInput) =>
+  invoke<Prescription>('create_prescription', { input });
+export const deletePrescription = (id: number) => invoke<void>('delete_prescription', { id });
+export const openPrescriptionPdf = (id: number, locale: Locale) =>
+  invoke<void>('open_prescription_pdf', { id, locale });
+export const sendPrescriptionMail = (id: number, locale: Locale) =>
+  invoke<void>('send_prescription_mail', { id, locale });
 
 // Auto-Updater & Process
 export type UpdateDownloadEvent = DownloadEvent;

@@ -107,7 +107,7 @@ pub fn scan_storage_dir(app_data_dir: &Path, scan_id: i64) -> PathBuf {
         .join(scan_id.to_string())
 }
 
-fn is_safe_single_filename(name: &str) -> bool {
+pub(crate) fn is_safe_single_filename(name: &str) -> bool {
     if name.is_empty() || name == "." || name == ".." {
         return false;
     }
@@ -125,7 +125,10 @@ fn file_extension_lowercase(filename: &str) -> Option<String> {
         .map(|e| e.to_ascii_lowercase())
 }
 
-pub fn sanitize_upload_filename(source_path: &Path) -> Result<(String, String), AppError> {
+pub(crate) fn sanitize_upload_filename_with_allowed(
+    source_path: &Path,
+    allowed_exts: &[&str],
+) -> Result<(String, String), AppError> {
     let raw_name = source_path
         .file_name()
         .and_then(|n| n.to_str())
@@ -142,19 +145,18 @@ pub fn sanitize_upload_filename(source_path: &Path) -> Result<(String, String), 
         })
         .collect();
 
-    while sanitized.starts_with('.') {
-        sanitized.remove(0);
-    }
+    sanitized = sanitized.trim_start_matches('.').to_string();
 
     if !is_safe_single_filename(&sanitized) {
         return Err(AppError::message("Selected file has an invalid filename."));
     }
 
     let ext = file_extension_lowercase(&sanitized).unwrap_or_default();
-    if !ALLOWED_EXTENSIONS.contains(&ext.as_str()) {
-        return Err(AppError::message(
-            "Unsupported file extension. Allowed types: jpg, jpeg, gif, png, pdf.",
-        ));
+    if !allowed_exts.contains(&ext.as_str()) {
+        return Err(AppError::message(format!(
+            "Unsupported file extension. Allowed types: {}.",
+            allowed_exts.join(", ")
+        )));
     }
 
     let stem = Path::new(&sanitized)
@@ -166,6 +168,10 @@ pub fn sanitize_upload_filename(source_path: &Path) -> Result<(String, String), 
     }
 
     Ok((sanitized, ext))
+}
+
+pub fn sanitize_upload_filename(source_path: &Path) -> Result<(String, String), AppError> {
+    sanitize_upload_filename_with_allowed(source_path, ALLOWED_EXTENSIONS)
 }
 
 fn build_scan_view(app_data_dir: &Path, row: DocumentScan) -> DocumentScanView {
@@ -468,6 +474,7 @@ mod tests {
                 universal_healthcare_coverage: false,
                 long_duration_disease: false,
                 diabete_network_id: None,
+                pod_grade: None,
             },
         )
         .await

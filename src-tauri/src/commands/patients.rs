@@ -41,6 +41,7 @@ pub struct PatientView {
     pub universal_healthcare_coverage: Option<RailsBool>,
     pub long_duration_disease: Option<RailsBool>,
     pub diabete_network_id: Option<i64>,
+    pub pod_grade: Option<i64>,
     pub user_id: Option<i64>,
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
@@ -101,6 +102,8 @@ pub struct PatientInput {
     #[serde(default)]
     pub long_duration_disease: bool,
     pub diabete_network_id: Option<i64>,
+    #[serde(default)]
+    pub pod_grade: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -150,6 +153,7 @@ SELECT
     p.universal_healthcare_coverage,
     p.long_duration_disease,
     p.diabete_network_id,
+    p.pod_grade,
     p.user_id,
     p.created_at,
     p.updated_at,
@@ -352,6 +356,7 @@ struct ValidatedPatient {
     universal_healthcare_coverage: RailsBool,
     long_duration_disease: RailsBool,
     diabete_network_id: Option<i64>,
+    pod_grade: Option<i64>,
 }
 
 async fn validate_practitioner_ref(
@@ -466,6 +471,19 @@ async fn validate_patient_input(
         validate_practitioner_ref(pool, user_id, "osteopath_id", input.osteopath_id, &mut v)
             .await?;
 
+    let pod_grade = match input.pod_grade {
+        None => None,
+        Some(g @ 1..=3) => Some(g),
+        Some(_) => {
+            v.push(
+                "pod_grade",
+                "invalid_pod_grade",
+                "pod_grade must be 1, 2, or 3.",
+            );
+            None
+        }
+    };
+
     v.finish()?;
 
     Ok(ValidatedPatient {
@@ -490,6 +508,7 @@ async fn validate_patient_input(
         universal_healthcare_coverage: RailsBool(input.universal_healthcare_coverage),
         long_duration_disease: RailsBool(input.long_duration_disease),
         diabete_network_id: input.diabete_network_id,
+        pod_grade,
     })
 }
 
@@ -502,7 +521,7 @@ pub async fn create_patient_inner(
     let now = now_rails_timestamp();
 
     let res = sqlx::query(
-        "INSERT INTO patients (first_name, last_name, birthdate, profession, phone, mobile_phone, email, address, postal_code, city, country_id, national_insurance_number, family_doctor_id, physical_therapists_id, osteopath_id, legal_guardian_id, note, diabetic, universal_healthcare_coverage, long_duration_disease, diabete_network_id, user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO patients (first_name, last_name, birthdate, profession, phone, mobile_phone, email, address, postal_code, city, country_id, national_insurance_number, family_doctor_id, physical_therapists_id, osteopath_id, legal_guardian_id, note, diabetic, universal_healthcare_coverage, long_duration_disease, diabete_network_id, pod_grade, user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&data.first_name)
     .bind(&data.last_name)
@@ -525,6 +544,7 @@ pub async fn create_patient_inner(
     .bind(data.universal_healthcare_coverage)
     .bind(data.long_duration_disease)
     .bind(data.diabete_network_id)
+    .bind(data.pod_grade)
     .bind(user_id)
     .bind(&now)
     .bind(&now)
@@ -546,7 +566,7 @@ pub async fn update_patient_inner(
     let now = now_rails_timestamp();
 
     sqlx::query(
-        "UPDATE patients SET first_name = ?, last_name = ?, birthdate = ?, profession = ?, phone = ?, mobile_phone = ?, email = ?, address = ?, postal_code = ?, city = ?, country_id = ?, national_insurance_number = ?, family_doctor_id = ?, physical_therapists_id = ?, osteopath_id = ?, legal_guardian_id = ?, note = ?, diabetic = ?, universal_healthcare_coverage = ?, long_duration_disease = ?, diabete_network_id = ?, updated_at = ? WHERE id = ? AND user_id = ?",
+        "UPDATE patients SET first_name = ?, last_name = ?, birthdate = ?, profession = ?, phone = ?, mobile_phone = ?, email = ?, address = ?, postal_code = ?, city = ?, country_id = ?, national_insurance_number = ?, family_doctor_id = ?, physical_therapists_id = ?, osteopath_id = ?, legal_guardian_id = ?, note = ?, diabetic = ?, universal_healthcare_coverage = ?, long_duration_disease = ?, diabete_network_id = ?, pod_grade = ?, updated_at = ? WHERE id = ? AND user_id = ?",
     )
     .bind(&data.first_name)
     .bind(&data.last_name)
@@ -569,6 +589,7 @@ pub async fn update_patient_inner(
     .bind(data.universal_healthcare_coverage)
     .bind(data.long_duration_disease)
     .bind(data.diabete_network_id)
+    .bind(data.pod_grade)
     .bind(&now)
     .bind(id)
     .bind(user_id)
@@ -586,12 +607,17 @@ pub async fn delete_patient_inner(
 ) -> Result<(), AppError> {
     let _existing = get_patient_inner(pool, user_id, id).await?;
 
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| AppError::message(format!("Failed to begin delete transaction: {e}")))?;
+
     let treatments_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM medical_treatments WHERE patient_id = ? AND user_id = ?",
     )
     .bind(id)
     .bind(user_id)
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await
     .map_err(|e| AppError::message(format!("Failed to verify patient treatments: {e}")))?;
 
@@ -602,12 +628,23 @@ pub async fn delete_patient_inner(
         ));
     }
 
+    sqlx::query("DELETE FROM prescriptions WHERE patient_id = ? AND user_id = ?")
+        .bind(id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| AppError::message(format!("Failed to delete patient prescriptions: {e}")))?;
+
     sqlx::query("DELETE FROM patients WHERE id = ? AND user_id = ?")
         .bind(id)
         .bind(user_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await
         .map_err(|e| AppError::message(format!("Failed to delete patient {id}: {e}")))?;
+
+    tx.commit()
+        .await
+        .map_err(|e| AppError::message(format!("Failed to commit delete transaction: {e}")))?;
 
     Ok(())
 }
@@ -865,6 +902,7 @@ mod tests {
             universal_healthcare_coverage: false,
             long_duration_disease: false,
             diabete_network_id: None,
+            pod_grade: None,
         }
     }
 
@@ -877,10 +915,11 @@ mod tests {
         initialize_empty_schema_and_seed(&pool).await.unwrap();
         let (user, _) = resolve_active_user(&pool, None).await.unwrap();
 
-        // Validation rejects short last_name/city and missing country
+        // Validation rejects short last_name/city, missing country, and invalid pod_grade
         let mut bad = sample_patient(Some("jean"), "A");
         bad.city = "P".to_string();
         bad.country_id = None;
+        bad.pod_grade = Some(4);
         let err = create_patient_inner(&pool, user.id, bad).await.unwrap_err();
         let fields = err.validation_errors().unwrap();
         assert!(fields
@@ -892,6 +931,9 @@ mod tests {
         assert!(fields
             .iter()
             .any(|f| f.field == "country_id" && f.code == "required"));
+        assert!(fields
+            .iter()
+            .any(|f| f.field == "pod_grade" && f.code == "invalid_pod_grade"));
 
         // Create practitioner for family_doctor_id
         let doc = create_practitioner_inner(

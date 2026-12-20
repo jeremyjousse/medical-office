@@ -271,7 +271,9 @@ pub struct User {
     pub updated_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub const OFFICE_BY_ID_SQL: &str = "SELECT id, name, address, city, postal_code, country_id, phone, website, email, practitioner_last_name, practitioner_first_name, practitioner_title, adeli_number, rpps_number, signature_file, created_at, updated_at FROM offices WHERE id = ?";
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, sqlx::FromRow)]
 pub struct Office {
     pub id: i64,
     pub name: Option<String>,
@@ -282,6 +284,12 @@ pub struct Office {
     pub phone: Option<String>,
     pub website: Option<String>,
     pub email: Option<String>,
+    pub practitioner_last_name: Option<String>,
+    pub practitioner_first_name: Option<String>,
+    pub practitioner_title: Option<String>,
+    pub adeli_number: Option<String>,
+    pub rpps_number: Option<String>,
+    pub signature_file: Option<String>,
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
 }
@@ -317,6 +325,7 @@ pub struct Patient {
     pub universal_healthcare_coverage: Option<RailsBool>,
     pub long_duration_disease: Option<RailsBool>,
     pub diabete_network_id: Option<i64>,
+    pub pod_grade: Option<i64>,
     pub user_id: Option<i64>,
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
@@ -425,6 +434,21 @@ pub struct DocumentScan {
     pub user_id: Option<i64>,
     pub file: Option<String>,
     pub title: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
+pub struct Prescription {
+    pub id: i64,
+    pub user_id: i64,
+    pub patient_id: i64,
+    pub prescription_type: String,
+    pub date: String,
+    pub pod_grade: Option<i64>,
+    pub care_location: Option<String>,
+    pub annual_sessions: Option<i64>,
+    pub note: Option<String>,
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
 }

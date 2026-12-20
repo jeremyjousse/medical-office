@@ -18,12 +18,13 @@ See `docs/architecture.md` and `docs/database.md` for detailed diagrams and sche
 - `src/lib/api.ts`: Single IPC boundary wrapping `@tauri-apps/api/core` (`invoke`, `convertFileSrc`), `@tauri-apps/api/event` (`listen`), `@tauri-apps/api/app` (`getVersion`), `@tauri-apps/plugin-dialog` (`open`, `save`), `@tauri-apps/plugin-updater` (`check`), and `@tauri-apps/plugin-process` (`relaunch`), plus TypeScript DTOs and `parseApiError`.
 - `src/lib/state.svelte.ts`: Svelte 5 runes singleton (`appState`) managing DB initialization state, hash routing, active user/office, filters, locale, flash messages, and in-app updater state.
 - `src/lib/i18n.ts`: Bilingual EN/FR dictionary and error-code translator.
-- `src/lib/components/`: Reusable UI components (`Navbar`, `Flash`, `Modal`, `UpdateModal`, `Pagination`, `SearchSelect`, `PatientAutocomplete`, `TreatmentForm`, `PaymentForm`).
+- `src/lib/components/`: Reusable UI components (`Navbar`, `Flash`, `Modal`, `UpdateModal`, `Pagination`, `SearchSelect`, `PatientAutocomplete`, `PatientPrescriptions`, `TreatmentForm`, `PaymentForm`).
 - `src/lib/views/`: Feature views (`SetupDb`, `Home`, `OfficeEdit`, `PatientsList`, `PatientShow`, `PatientForm`, `PatientImport`, `Practitioners`, `TreatmentTypes`, `Treatments`, `TreatmentShow`, `Payments`, `PaymentListing`, `BankAccounts`, `BankDeposits`).
 
 - **Frontend Rules:**
   - Components and views MUST NOT import `@tauri-apps/api`, `@tauri-apps/plugin-dialog`, `@tauri-apps/plugin-updater`, or `@tauri-apps/plugin-process` directly; route all IPC, dialog, and updater calls through `src/lib/api.ts`.
 - Use Svelte 5 runes (`$state`, `$derived`, `$effect`, `$props`); keep `tsconfig.json` `"strict": true` clean with zero `any`.
+- **Svelte 5 Native `class={[...]}`** (`frontend-best-practices` Rule 11): Prefer Svelte 5 native `class={[...]}` arrays over template-literal string concatenation for conditional classes in new or updated components.
 - Keep all UI text localized in both English and French in `src/lib/i18n.ts`.
 
 ### Backend (`src-tauri/src/`)
@@ -32,11 +33,11 @@ See `docs/architecture.md` and `docs/database.md` for detailed diagrams and sche
 - `src-tauri/src/menu.rs`: Native macOS menu bar (`App`, `File`, `Edit`, `View`, `Window`), `EN`/`FR` localization, `sync_native_menu` state sync, and `native-menu-action` event dispatch.
 - `src-tauri/src/db.rs`: `AppState` (`SqlitePool` + `active_user_id` behind `RwLock`), SQLite schema validation, empty DB creation/seeding, import/export (`VACUUM INTO`), and `settings.json` persistence in `app_data_dir`.
 - `src-tauri/src/models.rs`: Domain structs, filter/input DTOs, `RailsBool` / `RailsDecimal` SQLx codecs, integer-cents helpers, CSV/titlecase/date helpers.
-- `src-tauri/src/pdf.rs`: A4 PDF 1.4 generator (`Helvetica` + `WinAnsiEncoding`) for bank deposit slips, payment listings, and treatment invoices.
+- `src-tauri/src/pdf.rs`: A4 PDF 1.4 generator (`Helvetica` + `WinAnsiEncoding` + JPEG XObject signatures) for bank deposit slips, payment listings, treatment invoices, and prescriptions.
 - `src-tauri/Info.plist`: macOS bundle metadata (`NSAppleEventsUsageDescription` for Apple Mail draft automation).
 - `src-tauri/src/error.rs`: `AppError` (`Validation`, `Blocked`, `NotFound`, `Message`), `ValidationBuilder`, email/URL validators, and `escape_like_pattern`.
 - `src-tauri/src/seed.rs`: `SCHEMA_SQL` and the 251 `COUNTRIES_SEED` rows.
-- `src-tauri/src/commands/*.rs`: Domain command modules (`db_setup`, `office`, `practitioners`, `treatment_types`, `bank_accounts`, `patients`, `treatments`, `payments`, `bank_deposits`, `document_scans`).
+- `src-tauri/src/commands/*.rs`: Domain command modules (`db_setup`, `office`, `practitioners`, `treatment_types`, `bank_accounts`, `patients`, `treatments`, `payments`, `bank_deposits`, `document_scans`, `prescriptions`).
 - `src-tauri/tests/e2e_verification.rs`: End-to-end SQLite import, CRUD, transaction, and schema compatibility test suite.
 
 **Backend Rules:**
@@ -44,6 +45,7 @@ See `docs/architecture.md` and `docs/database.md` for detailed diagrams and sche
 - Use bound SQLx parameters (`?`) and `escape_like_pattern` for `LIKE` queries; never interpolate user strings into SQL.
 - Wrap multi-step mutations (payments + treatment status recalculation, bank deposits + check status updates, CSV batch import, atomic file upload + DB insert) in SQLite transactions.
 - Never use `.unwrap()` / `.expect()` in production command handlers; propagate structured `AppError` or `String` errors cleanly.
+- **Data-Carrying Domain Enums** (`rust-best-practices` Rule 11): Model variant-specific domain rules with data-carrying Rust enums (e.g., `PrescriptionSpec`) at validation boundaries rather than parallel optional fields.
 
 ### Synchronization & Tooling Baseline
 

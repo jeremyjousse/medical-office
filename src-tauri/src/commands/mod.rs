@@ -6,5 +6,6 @@ pub mod office;
 pub mod patients;
 pub mod payments;
 pub mod practitioners;
+pub mod prescriptions;
 pub mod treatment_types;
 pub mod treatments;
