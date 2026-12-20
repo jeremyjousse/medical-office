@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Existing git tag to publish or rebuild (leave empty to run release-please)'
+        description: 'Existing git tag to publish or rebuild (leave empty to run semantic-release)'
         required: false
         type: string
 
@@ -19,143 +19,289 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify:
-    name: Verify
-    uses: ./.github/workflows/verify.yml
-
-  release:
-    name: Release Please
-    needs: verify
+  analyze:
+    name: Analyze Release
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
-      issues: write
-      pull-requests: write
     outputs:
-      released: ${{ steps.release_meta.outputs.released }}
-      release_id: ${{ steps.release_meta.outputs.release_id }}
-      release_tag: ${{ steps.release_meta.outputs.release_tag }}
+      should_release: ${{ steps.detect.outputs.should_release }}
+      next_version: ${{ steps.detect.outputs.next_version }}
+      release_tag: ${{ steps.detect.outputs.release_tag }}
+      is_backfill: ${{ steps.detect.outputs.is_backfill }}
     steps:
-      - name: Run release-please
-        id: release_please
-        if: inputs.release_tag == ''
-        uses: googleapis/release-please-action@v4
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Checkout Release PR branch
-        if: inputs.release_tag == '' && steps.release_please.outputs.prs_created == 'true' && steps.release_please.outputs.pr != ''
+      - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          ref: ${{ fromJson(steps.release_please.outputs.pr).headBranchName }}
-
-      - name: Sync Cargo.lock in Release PR
-        if: inputs.release_tag == '' && steps.release_please.outputs.prs_created == 'true' && steps.release_please.outputs.pr != ''
-        run: |
-          set -euo pipefail
-          node -e '
-            const { readFileSync, writeFileSync } = require("node:fs");
-            const cargoToml = readFileSync("Cargo.toml", "utf8");
-            const versionMatch = cargoToml.match(/\[workspace\.package\](?:\r?\n(?!\[)[^\r\n]*)*?\r?\nversion\s*=\s*"([^"]+)"/);
-            if (!versionMatch) {
-              throw new Error("Could not find [workspace.package] version in Cargo.toml");
-            }
-            const nextVersion = versionMatch[1];
-            const lock = readFileSync("Cargo.lock", "utf8");
-            const lockPattern = /(\[\[package\]\]\r?\nname = "medical-office"\r?\nversion = ")([^"]+)(")/;
-            if (!lockPattern.test(lock)) {
-              throw new Error("Could not find [[package]] medical-office version in Cargo.lock");
-            }
-            const updated = lock.replace(lockPattern, `$1${nextVersion}$3`);
-            if (updated !== lock) {
-              writeFileSync("Cargo.lock", updated, "utf8");
-            }
-          '
-          if ! git diff --quiet Cargo.lock; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add Cargo.lock
-            git commit -m "chore(release): sync Cargo.lock"
-            git push
-          fi
-
-      - name: Resolve release metadata
-        id: release_meta
+          fetch-depth: 0
+      - name: Setup toolchain and dependencies
+        uses: ./.github/actions/setup
+        with:
+          pnpm: 'true'
+      - name: Detect releasable changes
+        id: detect
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DISPATCH_TAG: ${{ inputs.release_tag }}
-          RELEASE_CREATED: ${{ steps.release_please.outputs.release_created }}
-          RELEASE_TAG: ${{ steps.release_please.outputs.tag_name }}
-          RELEASE_ID: ${{ steps.release_please.outputs.id }}
         run: |
           set -euo pipefail
 
           if [ -n "${DISPATCH_TAG:-}" ]; then
-            gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${DISPATCH_TAG}" >/dev/null
-            if ! RELEASE_ID=$(gh release view "$DISPATCH_TAG" --json databaseId --jq .databaseId 2>/dev/null); then
-              gh release create "$DISPATCH_TAG" --target "$DISPATCH_TAG" --title "$DISPATCH_TAG" --generate-notes
-              RELEASE_ID=$(gh release view "$DISPATCH_TAG" --json databaseId --jq .databaseId)
-            fi
+            git fetch --tags --force origin
+            git rev-parse --verify "refs/tags/${DISPATCH_TAG}" >/dev/null
+            NEXT_VERSION="${DISPATCH_TAG#v}"
             {
-              echo "released=true"
+              echo "should_release=true"
+              echo "next_version=${NEXT_VERSION}"
               echo "release_tag=${DISPATCH_TAG}"
-              echo "release_id=${RELEASE_ID}"
+              echo "is_backfill=true"
             } >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          if [ "${RELEASE_CREATED:-}" = "true" ]; then
-            if [ -z "${RELEASE_ID:-}" ]; then
-              RELEASE_ID=$(gh release view "$RELEASE_TAG" --json databaseId --jq .databaseId)
-            fi
-            {
-              echo "released=true"
-              echo "release_tag=${RELEASE_TAG}"
-              echo "release_id=${RELEASE_ID}"
-            } >> "$GITHUB_OUTPUT"
-          fi
+          node --input-type=module <<'EOF'
+          import { appendFileSync } from 'node:fs';
+          import semanticRelease from 'semantic-release';
+
+          const result = await semanticRelease({ dryRun: true });
+          const outputPath = process.env.GITHUB_OUTPUT;
+          if (!result || !result.nextRelease) {
+            appendFileSync(
+              outputPath,
+              'should_release=false\nnext_version=\nrelease_tag=\nis_backfill=false\n',
+            );
+            process.exit(0);
+          }
+
+          const { version, gitTag } = result.nextRelease;
+          appendFileSync(
+            outputPath,
+            `should_release=true\nnext_version=${version}\nrelease_tag=${gitTag}\nis_backfill=false\n`,
+          );
+          EOF
+
+  verify:
+    name: Verify
+    needs: analyze
+    if: needs.analyze.outputs.should_release == 'true'
+    uses: ./.github/workflows/verify.yml
 
   build:
-    name: Build & Upload macOS Assets
-    needs:
-      - verify
-      - release
-    if: needs.release.outputs.released == 'true'
-    permissions:
-      contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macos-latest
-            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
-            tauri-target: universal-apple-darwin
-    runs-on: ${{ matrix.platform }}
+    name: Build macOS Universal Assets
+    needs: analyze
+    if: needs.analyze.outputs.should_release == 'true'
+    runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          ref: ${{ needs.release.outputs.release_tag }}
+          ref: ${{ needs.analyze.outputs.is_backfill == 'true' && needs.analyze.outputs.release_tag || github.sha }}
           fetch-depth: 0
       - name: Setup toolchain and dependencies
         uses: ./.github/actions/setup
         with:
           rust: 'true'
-          rust-targets: ${{ matrix.rust-targets }}
+          rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
           rust-cache: 'true'
+          rust-cache-key: release-universal
           pnpm: 'true'
-      - name: Build and publish release assets
-        uses: tauri-apps/tauri-action@v1
+      - name: Inject release version into workspace manifests
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEXT_VERSION: ${{ needs.analyze.outputs.next_version }}
+        run: node .github/scripts/bump-cargo-version.mjs "$NEXT_VERSION"
+      - name: Build and sign Universal macOS bundle
+        env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: >-
+          pnpm tauri build
+          --target universal-apple-darwin
+          --config '{"bundle":{"createUpdaterArtifacts":true}}'
+      - name: Verify Info.plist CFBundleShortVersionString
+        env:
+          NEXT_VERSION: ${{ needs.analyze.outputs.next_version }}
+        run: |
+          set -euo pipefail
+          PLIST_PATH="src-tauri/target/universal-apple-darwin/release/bundle/macos/Medical Office.app/Contents/Info.plist"
+          ACTUAL_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST_PATH")
+          if [ "$ACTUAL_VERSION" != "$NEXT_VERSION" ]; then
+            echo "Expected CFBundleShortVersionString=${NEXT_VERSION}, got ${ACTUAL_VERSION}"
+            exit 1
+          fi
+      - name: Package release assets and latest.json
+        env:
+          NEXT_VERSION: ${{ needs.analyze.outputs.next_version }}
+          RELEASE_TAG: ${{ needs.analyze.outputs.release_tag }}
+        run: >-
+          node .github/scripts/package-release-assets.mjs package
+          --version "$NEXT_VERSION"
+          --tag "$RELEASE_TAG"
+          --repo "$GITHUB_REPOSITORY"
+          --bundle-dir "src-tauri/target/universal-apple-darwin/release/bundle"
+          --out-dir "release-artifacts"
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v7
         with:
-          releaseId: ${{ needs.release.outputs.release_id }}
-          tagName: ${{ needs.release.outputs.release_tag }}
-          args: --target ${{ matrix.tauri-target }} --config '{"bundle":{"createUpdaterArtifacts":true}}'
-          releaseDraft: false
-          prerelease: false
-          tauriScript: pnpm tauri
+          name: release-artifacts
+          path: release-artifacts/*
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Semantic Release
+    needs:
+      - analyze
+      - verify
+      - build
+    if: needs.analyze.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Setup toolchain and dependencies
+        uses: ./.github/actions/setup
+        with:
+          pnpm: 'true'
+      - name: Download release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: release-artifacts
+          path: release-artifacts
+      - name: Run Semantic Release or Recover / Backfill
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IS_BACKFILL: ${{ needs.analyze.outputs.is_backfill }}
+          RELEASE_TAG: ${{ needs.analyze.outputs.release_tag }}
+          NEXT_VERSION: ${{ needs.analyze.outputs.next_version }}
+        run: |
+          set -euo pipefail
+
+          ensure_github_release() {
+            local tag="$1"
+            local ref="$2"
+
+            local notes_file
+            notes_file=$(mktemp)
+            if git show "${ref}:CHANGELOG.md" >/dev/null 2>&1; then
+              local changelog_file
+              changelog_file=$(mktemp)
+              git show "${ref}:CHANGELOG.md" > "$changelog_file"
+              node .github/scripts/package-release-assets.mjs inject-notes \
+                --version "${tag#v}" \
+                --changelog "$changelog_file" \
+                --manifest release-artifacts/latest.json
+              rm -f "$changelog_file"
+            fi
+
+            local current_notes
+            current_notes=$(node --input-type=module -e '
+              import { readFileSync } from "node:fs";
+              const m = JSON.parse(readFileSync(process.argv[1], "utf8"));
+              process.stdout.write(m.notes ?? "");
+            ' release-artifacts/latest.json)
+            if [ -z "$current_notes" ] && [ -f CHANGELOG.md ]; then
+              node .github/scripts/package-release-assets.mjs inject-notes \
+                --version "${tag#v}" \
+                --changelog CHANGELOG.md \
+                --manifest release-artifacts/latest.json
+            fi
+
+            node --input-type=module -e '
+              import { readFileSync, writeFileSync } from "node:fs";
+              const m = JSON.parse(readFileSync(process.argv[1], "utf8"));
+              if (m.notes) writeFileSync(process.argv[2], `${m.notes}\n`, "utf8");
+            ' release-artifacts/latest.json "$notes_file"
+
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              if [ -s "$notes_file" ]; then
+                gh release create "$tag" --target "$ref" --title "$tag" --notes-file "$notes_file"
+              else
+                gh release create "$tag" --target "$ref" --title "$tag" --generate-notes
+              fi
+            fi
+            rm -f "$notes_file"
+
+            gh release upload "$tag" release-artifacts/* --clobber
+          }
+
+          if [ "${IS_BACKFILL}" = "true" ]; then
+            git fetch --tags --force origin
+            git rev-parse --verify "refs/tags/${RELEASE_TAG}" >/dev/null
+            ensure_github_release "$RELEASE_TAG" "$RELEASE_TAG"
+            exit 0
+          fi
+
+          BEFORE_SHA=$(git rev-parse HEAD)
+          LATEST_BACKUP=$(mktemp)
+          cp release-artifacts/latest.json "$LATEST_BACKUP"
+          SR_STATUS=0
+
+          for attempt in 1 2; do
+            set +e
+            pnpm exec semantic-release
+            SR_STATUS=$?
+            set -e
+
+            if [ "$SR_STATUS" -eq 0 ]; then
+              rm -f "$LATEST_BACKUP"
+              exit 0
+            fi
+
+            REMOTE_SHA=$(git ls-remote origin refs/heads/main | awk '{print $1}')
+            if [ "$attempt" -eq 1 ] && [ "$REMOTE_SHA" = "$BEFORE_SHA" ]; then
+              echo "semantic-release failed before pushing to main (exit $SR_STATUS); resetting workspace and retrying in 5s..."
+              git checkout -- .
+              cp "$LATEST_BACKUP" release-artifacts/latest.json
+              sleep 5
+              continue
+            fi
+            break
+          done
+          rm -f "$LATEST_BACKUP"
+
+          git fetch --tags --prune origin +refs/heads/main:refs/remotes/origin/main
+          REMOTE_HEAD=$(git rev-parse refs/remotes/origin/main)
+          REMOTE_SUBJECT=$(git log -1 --format=%s "$REMOTE_HEAD")
+
+          if [ "$REMOTE_HEAD" != "$BEFORE_SHA" ] && [[ "$REMOTE_SUBJECT" =~ ^chore\(release\):\ ([^[:space:]]+)\ \[skip\ ci\]$ ]]; then
+            TAG="${BASH_REMATCH[1]}"
+            echo "Recovering partial release for tag $TAG at $REMOTE_HEAD..."
+
+            if ! git ls-remote --tags origin "refs/tags/${TAG}" | grep -q .; then
+              git tag -f "$TAG" "$REMOTE_HEAD"
+              TAG_PUSHED=false
+              for attempt in 1 2 3; do
+                if git push origin "refs/tags/${TAG}"; then
+                  TAG_PUSHED=true
+                  break
+                fi
+                sleep $((attempt * 2))
+              done
+              if [ "$TAG_PUSHED" != "true" ]; then
+                echo "Error: failed to push tag $TAG to origin after 3 attempts."
+                exit 1
+              fi
+            fi
+
+            if git show-ref --verify --quiet "refs/notes/semantic-release-${TAG}"; then
+              for attempt in 1 2 3; do
+                git push origin "refs/notes/semantic-release-${TAG}" && break || sleep $((attempt * 2))
+              done || echo "Warning: could not push git notes for $TAG; continuing release."
+            fi
+
+            ensure_github_release "$TAG" "$REMOTE_HEAD"
+            exit 0
+          fi
+
+          exit "$SR_STATUS"

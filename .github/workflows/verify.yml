@@ -21,10 +21,12 @@ jobs:
       - name: Verify frontend
         run: mise run verify:frontend
 
-  backend:
-    name: Rust & Tauri Checks
+  rust-lint:
+    name: Rust Lint
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    env:
+      CARGO_PROFILE: ci
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -34,14 +36,36 @@ jobs:
           rust: 'true'
           rust-components: rustfmt, clippy
           rust-cache: 'true'
-      - name: Verify Rust backend
-        run: mise run verify:rust
+          rust-cache-key: ci-lint
+      - name: Check Rust formatting
+        run: mise run format:check:rust
+      - name: Lint Rust workspace
+        run: mise run lint:rust
+
+  rust-test:
+    name: Rust Test
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      CARGO_PROFILE: ci
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Setup toolchain and dependencies
+        uses: ./.github/actions/setup
+        with:
+          rust: 'true'
+          rust-cache: 'true'
+          rust-cache-key: ci-test
+      - name: Run Rust test suite
+        run: mise run test
 
   verify:
     name: Verify
     needs:
       - frontend
-      - backend
+      - rust-lint
+      - rust-test
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -49,7 +73,7 @@ jobs:
       - name: Check verification results
         shell: bash
         run: |
-          if [[ "${{ needs.frontend.result }}" != "success" || "${{ needs.backend.result }}" != "success" ]]; then
-            echo "Verification failed: frontend=${{ needs.frontend.result }}, backend=${{ needs.backend.result }}"
+          if [[ "${{ needs.frontend.result }}" != "success" || "${{ needs.rust-lint.result }}" != "success" || "${{ needs.rust-test.result }}" != "success" ]]; then
+            echo "Verification failed: frontend=${{ needs.frontend.result }}, rust-lint=${{ needs.rust-lint.result }}, rust-test=${{ needs.rust-test.result }}"
             exit 1
           fi

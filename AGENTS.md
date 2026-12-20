@@ -50,7 +50,7 @@ See `docs/architecture.md` and `docs/database.md` for detailed diagrams and sche
 ### Synchronization & Tooling Baseline
 
 - **Project Synchronization Gate**: `src-tauri/gen/` Tauri capability manifests and schemas are regenerated automatically by `tauri-build` during `cargo check` / `pnpm tauri build`.
-- **Editor & Supply-Chain Hygiene**: `.editorconfig` enforces UTF-8/LF/indentation; `.npmrc` sets `ignore-scripts=true` (with explicit `allowBuilds` in `pnpm-workspace.yaml`); `package.json` pins `packageManager`; `.oxlintrc.json` enforces `typescript/no-explicit-any`.
+- **Editor & Supply-Chain Hygiene**: `.editorconfig` enforces UTF-8/LF/indentation; `.npmrc` sets `ignore-scripts=true` (with explicit `allowBuilds` in `pnpm-workspace.yaml`); `package.json` pins `packageManager`; `.oxlintrc.json` enforces `typescript/no-explicit-any`; `mise.toml` enforces `CARGO_BUILD_WARNINGS = "deny"` and routes `lint:rust`, `check:rust`, and `test` through `--profile "${CARGO_PROFILE:-dev}"` (`ci` profile uses `opt-level = 0` on dependencies; `dev` uses `opt-level = 2` on dependencies; `release` uses `lto = "thin"`, `strip = "symbols"`, `codegen-units = 1` on `medical-office`, and `codegen-units = 16` on dependencies).
 
 ---
 
@@ -59,17 +59,18 @@ See `docs/architecture.md` and `docs/database.md` for detailed diagrams and sche
 Run all checks through `rtk` for compact output (`mise.toml` pins `node`, `pnpm`, and `cargo-nextest`):
 
 ```bash
-# Unified verification (format:check + lint + check + test)
+# Unified verification (format:check + lint + check:frontend + test:scripts + test)
 rtk mise run verify
-rtk mise run verify:frontend # format:check:frontend + lint:frontend + check:frontend + build:frontend (CI frontend job)
-rtk mise run verify:rust     # format:check:rust + lint:rust + test (CI backend job)
+rtk mise run verify:frontend # format:check:frontend + lint:frontend + check:frontend + test:scripts + build:frontend (CI frontend job)
+rtk mise run verify:rust     # format:check:rust + lint:rust + test
 
 # Individual mise tasks
 rtk mise run format:check    # oxfmt --check + cargo fmt --check
 rtk mise run format          # oxfmt --write + cargo fmt
-rtk mise run lint            # oxlint --deny-warnings + cargo clippy --workspace --all-targets -- -D warnings
-rtk mise run check           # svelte-check + cargo check --workspace
-rtk mise run test            # cargo nextest run --workspace
+rtk mise run lint            # oxlint --deny-warnings + cargo clippy --workspace --all-targets --all-features -- -D warnings
+rtk mise run check           # svelte-check --fail-on-warnings + cargo check --workspace --all-targets --all-features
+rtk mise run test:scripts    # node --test .github/scripts/*.test.mjs
+rtk mise run test            # cargo nextest run --workspace --all-targets --all-features
 rtk mise run test_coverage   # cargo llvm-cov nextest --workspace --lcov --output-path lcov.info
 
 # App run & macOS bundle

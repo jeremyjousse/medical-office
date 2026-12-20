@@ -35,13 +35,14 @@ mise run dev
 | Task | Description |
 | --- | --- |
 | `mise run dev` | Run the desktop app in development mode (`pnpm tauri dev`) |
-| `mise run verify` | Run `format:check`, `lint`, `check`, and `test` |
-| `mise run verify:frontend` | Run frontend `format:check`, `lint`, `check`, and production Vite build |
+| `mise run verify` | Run `format:check`, `lint`, `check:frontend`, `test:scripts`, and `test` |
+| `mise run verify:frontend` | Run frontend `format:check`, `lint`, `check`, `test:scripts`, and production Vite build |
 | `mise run verify:rust` | Run Rust `format:check`, `lint`, and `cargo nextest` suite |
 | `mise run format` | Format frontend (`oxfmt`) and Rust (`cargo fmt`) |
 | `mise run format:check` | Verify formatting for frontend and Rust |
-| `mise run lint` | Run `oxlint --deny-warnings` and `cargo clippy --workspace --all-targets -- -D warnings` |
-| `mise run check` | Run `svelte-check` and `cargo check --workspace` |
+| `mise run lint` | Run `oxlint --deny-warnings` and `cargo clippy --workspace --all-targets --all-features -- -D warnings` |
+| `mise run check` | Run `svelte-check --fail-on-warnings` and `cargo check --workspace --all-targets --all-features` |
+| `mise run test:scripts` | Run `node --test` unit tests for `.github/scripts/` |
 | `mise run test` | Run Rust unit and integration tests via `cargo nextest` |
 | `mise run test_coverage` | Generate LCOV coverage report (`lcov.info`) |
 | `mise run build` | Build release `.app` and `.dmg` bundles (`pnpm tauri build`) |
@@ -89,7 +90,7 @@ Once installed and approved, in-app updates via `tauri-plugin-updater` verify Mi
    - `TAURI_SIGNING_PRIVATE_KEY`: Contents of `~/.tauri/medical-office.key`.
    - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: Password entered during `mise run keygen` (omit or leave empty if no password was set).
 
-   During releases, `.github/workflows/release.yml` enables `bundle.createUpdaterArtifacts: true` and uses `tauri-apps/tauri-action@v1` to sign the Universal macOS bundle and publish `latest.json`.
+   During releases, `.github/workflows/release.yml` detects releasable commits with `semantic-release`, builds and signs the Universal macOS bundle with `bundle.createUpdaterArtifacts: true`, packages assets and `latest.json` via `.github/scripts/package-release-assets.mjs`, and publishes the release via `@semantic-release/github`.
 
 ## Directory Structure
 
@@ -97,11 +98,12 @@ Once installed and approved, in-app updates via `tauri-plugin-updater` verify Mi
 medical-office/
 ├── .editorconfig               # Shared UTF-8, LF, and indentation rules
 ├── .npmrc                      # pnpm supply-chain policy (ignore-scripts=true)
-├── .github/                    # Reusable setup/verify, PR CI, macOS build, release, sync-labels & templates
+├── .releaserc.json             # Automated semantic-release configuration
+├── .github/                    # Reusable setup/verify, PR CI, macOS build, release scripts/workflows & templates
 ├── Cargo.toml                  # Rust workspace root (members = ["src-tauri"], profiles, clippy lints)
 ├── Cargo.lock                  # Workspace lockfile
 ├── mise.toml                   # Unified task runner & tool pinning (node, pnpm, cargo-nextest)
-├── package.json                # Frontend dependencies, packageManager, Oxc lint/format & Vite scripts
+├── package.json                # Frontend dependencies, Oxc lint/format, script tests & Vite scripts
 ├── index.html                  # Vite SPA entry point
 ├── src/                        # Svelte 5 + TypeScript frontend
 │   ├── App.svelte              # Hash-based router shell

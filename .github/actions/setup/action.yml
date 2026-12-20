@@ -18,6 +18,10 @@ inputs:
     description: Enable swatinem/rust-cache
     required: false
     default: 'false'
+  rust-cache-key:
+    description: Shared cache key for swatinem/rust-cache
+    required: false
+    default: ''
   pnpm:
     description: Restore pnpm store cache and install dependencies
     required: false
@@ -38,6 +42,8 @@ runs:
       uses: swatinem/rust-cache@v2
       with:
         workspaces: '. -> target'
+        shared-key: ${{ inputs.rust-cache-key }}
+        cache-on-failure: true
 
     - name: Setup mise tools
       uses: jdx/mise-action@v5

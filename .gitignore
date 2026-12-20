@@ -41,3 +41,6 @@ src-tauri/gen/
 *.sqlite3-*
 *.sqlite
 *.sqlite-*
+
+# Release packaging output
+release-artifacts/

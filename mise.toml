@@ -5,6 +5,7 @@ cargo-nextest = "latest"
 
 [env]
 _.file = { path = ".env", redact = true }
+CARGO_BUILD_WARNINGS = "deny"
 
 [tasks.dev]
 description = "Run dev Tauri app"
@@ -40,7 +41,7 @@ run = "pnpm lint"
 
 [tasks."lint:rust"]
 description = "Lint Rust code with clippy"
-run = "cargo clippy --workspace --all-targets -- -D warnings"
+run = 'cargo clippy --workspace --all-targets --all-features --profile "${CARGO_PROFILE:-dev}" -- -D warnings'
 
 [tasks.lint]
 description = "Run frontend (oxlint) and Rust (clippy) linters"
@@ -52,27 +53,32 @@ run = "pnpm check"
 
 [tasks."check:rust"]
 description = "Typecheck Rust code with cargo check"
-run = "cargo check --workspace"
+run = 'cargo check --workspace --all-targets --all-features --profile "${CARGO_PROFILE:-dev}"'
 
 [tasks.check]
 description = "Run svelte-check and cargo check"
 alias = "typecheck"
 run = ["mise run check:frontend", "mise run check:rust"]
 
+[tasks."test:scripts"]
+description = "Run release helper unit tests"
+run = "pnpm test"
+
 [tasks.test]
 description = "Run the Rust test suite with cargo-nextest"
-run = "cargo nextest run --workspace"
+run = 'cargo nextest run --workspace --all-targets --all-features --cargo-profile "${CARGO_PROFILE:-dev}"'
 
 [tasks.test_coverage]
 description = "Run Rust tests with LCOV code coverage"
 run = "cargo llvm-cov nextest --workspace --lcov --output-path lcov.info"
 
 [tasks."verify:frontend"]
-description = "Run frontend format:check, lint, check, and build"
+description = "Run frontend format:check, lint, check, tests, and build"
 run = [
   "mise run format:check:frontend",
   "mise run lint:frontend",
   "mise run check:frontend",
+  "mise run test:scripts",
   "mise run build:frontend",
 ]
 
@@ -89,7 +95,8 @@ description = "Run all formatting, lint, typecheck, and test checks"
 run = [
   "mise run format:check",
   "mise run lint",
-  "mise run check",
+  "mise run check:frontend",
+  "mise run test:scripts",
   "mise run test",
 ]
 
