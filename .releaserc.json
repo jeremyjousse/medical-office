@@ -1,0 +1,43 @@
+{
+  "branches": ["main"],
+  "repositoryUrl": "https://github.com/jeremyjousse/medical-office.git",
+  "tagFormat": "${version}",
+  "plugins": [
+    "@semantic-release/commit-analyzer",
+    "@semantic-release/release-notes-generator",
+    "@semantic-release/changelog",
+    [
+      "@semantic-release/npm",
+      {
+        "npmPublish": false
+      }
+    ],
+    [
+      "@semantic-release/exec",
+      {
+        "prepareCmd": "node .github/scripts/bump-cargo-version.mjs ${nextRelease.version} && node .github/scripts/package-release-assets.mjs inject-notes --version ${nextRelease.version} --changelog CHANGELOG.md --manifest release-artifacts/latest.json",
+        "publishCmd": "echo \"released=true\" >> \"${GITHUB_OUTPUT:-/dev/null}\" && echo \"release_tag=${nextRelease.gitTag}\" >> \"${GITHUB_OUTPUT:-/dev/null}\" && echo \"release_version=${nextRelease.version}\" >> \"${GITHUB_OUTPUT:-/dev/null}\""
+      }
+    ],
+    [
+      "@semantic-release/git",
+      {
+        "assets": [
+          "CHANGELOG.md",
+          "package.json",
+          "pnpm-lock.yaml",
+          "Cargo.lock",
+          "Cargo.toml",
+          "src-tauri/Cargo.toml"
+        ],
+        "message": "chore(release): ${nextRelease.version} [skip ci]"
+      }
+    ],
+    [
+      "@semantic-release/github",
+      {
+        "assets": ["release-artifacts/*"]
+      }
+    ]
+  ]
+}

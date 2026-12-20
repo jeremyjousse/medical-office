@@ -31,6 +31,7 @@ jobs:
           rust: 'true'
           rust-targets: ${{ matrix.rust-targets }}
           rust-cache: 'true'
+          rust-cache-key: release-universal
           pnpm: 'true'
       - name: Build Tauri bundle
         uses: tauri-apps/tauri-action@v1
