@@ -21,6 +21,7 @@
     getPatient,
     getTreatment,
     listDocumentScans,
+    listPrescriptions,
     listTreatmentTypeOptions,
     listTreatments,
     openDocumentScanInViewer,
@@ -35,9 +36,11 @@
     type MedicalTreatmentView,
     type PaginatedResult,
     type PatientView,
+    type Prescription,
   } from '../api';
   import Modal from '../components/Modal.svelte';
   import Pagination from '../components/Pagination.svelte';
+  import PatientPrescriptions from '../components/PatientPrescriptions.svelte';
   import PaymentForm from '../components/PaymentForm.svelte';
   import TreatmentForm from '../components/TreatmentForm.svelte';
   import {
@@ -70,6 +73,9 @@
 
   // Document scans
   let documentScans = $state<DocumentScanView[]>([]);
+  // Prescriptions
+  let prescriptions = $state<Prescription[]>([]);
+  let prescriptionsSection = $state<PatientPrescriptions | null>(null);
   let scanAddModalOpen = $state(false);
   let scanTitle = $state('');
   let scanSourcePath = $state<string | null>(null);
@@ -156,13 +162,15 @@
       listTreatmentTypeOptions(),
       listTreatments({ page: 1, per_page: 8, patient_id: currentId }),
       listDocumentScans(currentId),
+      listPrescriptions(currentId),
     ])
-      .then(([p, types, list, scans]) => {
+      .then(([p, types, list, scans, rxs]) => {
         if (cancelled) return;
         patient = p;
         treatmentTypes = types;
         treatmentsListing = list;
         documentScans = scans;
+        prescriptions = rxs;
       })
       .catch((err) => {
         if (cancelled) return;
@@ -390,6 +398,10 @@
       scanOpeningViewer = false;
     }
   }
+  async function refreshPrescriptions() {
+    if (!patient) return;
+    prescriptions = await listPrescriptions(patient.id);
+  }
 </script>
 
 <div class="mx-auto max-w-7xl space-y-6 px-4 py-6">
@@ -424,6 +436,14 @@
             >
               <Plus class="h-4 w-4" />
               {appState.tr('patientAddTreatment')}
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm btn-outline"
+              onclick={() => prescriptionsSection?.openCreateModal()}
+            >
+              <Plus class="h-4 w-4" />
+              {appState.tr('patientAddPrescription')}
             </button>
             <button
               type="button"
@@ -543,6 +563,14 @@
                 <tr>
                   <th class="bg-base-200/50">{appState.tr('patientDiabeteNetwork')}</th>
                   <td>{patient.diabete_network_id ?? ''}</td>
+                </tr>
+                <tr>
+                  <th class="bg-base-200/50">{appState.tr('patientPodGrade')}</th>
+                  <td>
+                    {patient.pod_grade
+                      ? appState.tr('patientPodGradeOption', { grade: patient.pod_grade })
+                      : '—'}
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -696,6 +724,13 @@
             </table>
           </form>
         </div>
+
+        <PatientPrescriptions
+          bind:this={prescriptionsSection}
+          {patient}
+          {prescriptions}
+          onChanged={refreshPrescriptions}
+        />
 
         <div class="border-base-200 space-y-3 border-t pt-4">
           <h2 class="text-lg font-semibold">{appState.tr('documentScansTitle')}</h2>

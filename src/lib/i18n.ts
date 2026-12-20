@@ -103,6 +103,21 @@ const en = {
   officePhone: 'Phone',
   officeWebsite: 'Website',
   officeEmail: 'Email',
+  officePractitionerSection: 'Practitioner & Regulatory Info',
+  officePractitionerLastName: 'Practitioner last name',
+  officePractitionerFirstName: 'Practitioner first name',
+  officePractitionerTitle: 'Job title',
+  officeAdeliNumber: 'ADELI number (11 digits)',
+  officeRppsNumber: 'RPPS number (11 digits)',
+  officeElevenDigitsPlaceholder: '11 digits',
+  officeSignatureSection: 'Practitioner Signature',
+  officeSignatureHint:
+    'PNG or JPEG image displayed on invoices and prescriptions (transparent PNG or white background).',
+  officeSignatureUpload: 'Choose signature (PNG / JPEG)',
+  officeSignatureRemove: 'Remove signature',
+  officeSignatureNone: 'No signature uploaded.',
+  officeSignatureUploadedSuccess: 'Signature uploaded successfully.',
+  officeSignatureRemovedSuccess: 'Signature removed.',
   officeUpdatedSuccess: 'Office was successfully updated.',
 
   // Practitioners
@@ -193,8 +208,12 @@ const en = {
   patientUniversalHealthcare: 'Universal healthcare coverage',
   patientLongDurationDisease: 'Long duration disease',
   patientDiabeteNetwork: 'Diabetes network',
+  patientPodGrade: 'POD grade',
+  patientPodGradeNone: 'None',
+  patientPodGradeOption: 'Grade {grade}',
   patientTreatmentsCount: 'Nb. treatments',
   patientAddTreatment: 'Add Medical Treatment',
+  patientAddPrescription: 'Add Prescription',
   patientAddDocumentScan: 'Add Document Scan',
   patientCreatedSuccess: 'Patient was successfully created.',
   patientUpdatedSuccess: 'Patient was successfully updated.',
@@ -229,6 +248,35 @@ const en = {
     'The scan file is not present on disk (legacy database record or moved file).',
   documentScanOpenViewer: 'Open in macOS Viewer',
   documentScanNoRecords: 'No document scans.',
+
+  // Prescriptions
+  prescriptionsTitle: 'Prescriptions',
+  prescriptionNewTitle: 'New Prescription',
+  prescriptionType: 'Prescription type',
+  prescriptionTypeInsoles: 'Orthopedic insoles',
+  prescriptionTypePodGradation: 'POD gradation',
+  prescriptionDate: 'Date',
+  prescriptionCareLocation: 'Care location',
+  prescriptionCareLocationHome: 'Home (DOMICILE)',
+  prescriptionCareLocationOffice: 'Office (CABINET)',
+  prescriptionAnnualSessions: 'Annual sessions',
+  prescriptionNote: 'Note',
+  prescriptionDetails: 'Details',
+  prescriptionInsolesSummary: 'One pair of orthopedic insoles',
+  prescriptionSessionsPerYear: '{count} / year',
+  prescriptionCreateBtn: 'Create prescription',
+  prescriptionOpenPdf: 'Open PDF',
+  prescriptionSendMail: 'Send by email',
+  prescriptionSendingMail: 'Preparing...',
+  prescriptionNoRecords: 'No prescriptions recorded.',
+  prescriptionPodGradeRequiredNotice:
+    'Set a POD grade (1, 2, or 3) on this patient before creating a POD gradation prescription.',
+  prescriptionCreatedSuccess: 'Prescription was successfully created.',
+  prescriptionDeletedSuccess: 'Prescription was successfully deleted.',
+  prescriptionMailPrepared: 'Prescription email draft opened in Apple Mail.',
+  prescriptionDeleteConfirmTitle: 'Delete prescription?',
+  prescriptionDeleteConfirmBody:
+    'Are you sure you want to delete this prescription from {date}? This action cannot be undone.',
 
   // Medical Treatments
   treatmentsTitle: 'Medical Treatments',
@@ -375,7 +423,15 @@ const en = {
   err_no_checks_selected: 'Please select at least one pending check.',
   err_invalid_bank_check: 'One or more selected checks are invalid or already cashed.',
   err_patient_email_required:
-    'Cannot send invoice by email because this patient does not have a valid email address.',
+    'Cannot send document by email because this patient does not have a valid email address.',
+  err_invalid_adeli_number: 'ADELI number must contain exactly 11 digits.',
+  err_invalid_rpps_number: 'RPPS number must contain exactly 11 digits.',
+  err_invalid_pod_grade: 'POD grade must be 1, 2, or 3.',
+  err_invalid_prescription_type: 'Please select a valid prescription type.',
+  err_invalid_care_location: 'Care location must be DOMICILE or CABINET.',
+  err_invalid_annual_sessions: 'Annual sessions must be between 1 and 50.',
+  err_patient_pod_grade_required:
+    'Cannot create a POD gradation prescription because this patient does not have a POD grade (1, 2, or 3).',
 } as const;
 
 export type TranslationKey = keyof typeof en;
@@ -483,6 +539,21 @@ const fr: Record<TranslationKey, string> = {
   officePhone: 'Téléphone',
   officeWebsite: 'Site web',
   officeEmail: 'E-mail',
+  officePractitionerSection: 'Praticien & numéros réglementaires',
+  officePractitionerLastName: 'Nom du praticien',
+  officePractitionerFirstName: 'Prénom du praticien',
+  officePractitionerTitle: 'Titre / profession',
+  officeAdeliNumber: 'N° ADELI (11 chiffres)',
+  officeRppsNumber: 'N° RPPS (11 chiffres)',
+  officeElevenDigitsPlaceholder: '11 chiffres',
+  officeSignatureSection: 'Signature du praticien',
+  officeSignatureHint:
+    'Image PNG ou JPEG affichée sur les factures et ordonnances (PNG transparent ou fond blanc).',
+  officeSignatureUpload: 'Choisir une signature (PNG / JPEG)',
+  officeSignatureRemove: 'Supprimer la signature',
+  officeSignatureNone: 'Aucune signature enregistrée.',
+  officeSignatureUploadedSuccess: 'La signature a été enregistrée avec succès.',
+  officeSignatureRemovedSuccess: 'La signature a été supprimée.',
   officeUpdatedSuccess: 'Le cabinet a été mis à jour avec succès.',
 
   // Practitioners
@@ -573,8 +644,12 @@ const fr: Record<TranslationKey, string> = {
   patientUniversalHealthcare: 'CMU / CSS',
   patientLongDurationDisease: 'ALD',
   patientDiabeteNetwork: 'Réseau diabète',
+  patientPodGrade: 'Grade POD',
+  patientPodGradeNone: 'Aucun',
+  patientPodGradeOption: 'Grade {grade}',
   patientTreatmentsCount: 'Nb. soins',
   patientAddTreatment: 'Ajouter un soin médical',
+  patientAddPrescription: 'Ajouter une ordonnance',
   patientAddDocumentScan: 'Ajouter un document scanné',
   patientCreatedSuccess: 'Le patient a été créé avec succès.',
   patientUpdatedSuccess: 'Le patient a été mis à jour avec succès.',
@@ -610,6 +685,35 @@ const fr: Record<TranslationKey, string> = {
     'Le fichier de ce document scanné est absent du disque (enregistrement importé ou fichier déplacé).',
   documentScanOpenViewer: 'Ouvrir dans l’aperçu macOS',
   documentScanNoRecords: 'Aucun document scanné.',
+
+  // Prescriptions
+  prescriptionsTitle: 'Ordonnances',
+  prescriptionNewTitle: 'Nouvelle ordonnance',
+  prescriptionType: 'Type d’ordonnance',
+  prescriptionTypeInsoles: 'Semelles orthopédiques',
+  prescriptionTypePodGradation: 'Gradation POD',
+  prescriptionDate: 'Date',
+  prescriptionCareLocation: 'Lieu des soins',
+  prescriptionCareLocationHome: 'Domicile (DOMICILE)',
+  prescriptionCareLocationOffice: 'Cabinet (CABINET)',
+  prescriptionAnnualSessions: 'Séances annuelles',
+  prescriptionNote: 'Note',
+  prescriptionDetails: 'Détails',
+  prescriptionInsolesSummary: 'Une paire d’orthèses plantaires',
+  prescriptionSessionsPerYear: '{count} / an',
+  prescriptionCreateBtn: 'Créer l’ordonnance',
+  prescriptionOpenPdf: 'Ouvrir le PDF',
+  prescriptionSendMail: 'Envoyer par e-mail',
+  prescriptionSendingMail: 'Préparation...',
+  prescriptionNoRecords: 'Aucune ordonnance enregistrée.',
+  prescriptionPodGradeRequiredNotice:
+    'Renseignez un grade POD (1, 2 ou 3) dans la fiche du patient pour créer une ordonnance de gradation.',
+  prescriptionCreatedSuccess: 'L’ordonnance a été créée avec succès.',
+  prescriptionDeletedSuccess: 'L’ordonnance a été supprimée avec succès.',
+  prescriptionMailPrepared: 'Le brouillon de l’ordonnance a été ouvert dans Apple Mail.',
+  prescriptionDeleteConfirmTitle: 'Supprimer l’ordonnance ?',
+  prescriptionDeleteConfirmBody:
+    'Voulez-vous vraiment supprimer cette ordonnance du {date} ? Cette action est irréversible.',
 
   // Medical Treatments
   treatmentsTitle: 'Soins médicaux',
@@ -758,7 +862,15 @@ const fr: Record<TranslationKey, string> = {
   err_no_checks_selected: 'Veuillez sélectionner au moins un chèque en attente.',
   err_invalid_bank_check: 'Un ou plusieurs chèques sélectionnés sont invalides ou déjà encaissés.',
   err_patient_email_required:
-    'Impossible d’envoyer la facture par e-mail car ce patient ne possède pas d’adresse e-mail valide.',
+    'Impossible d’envoyer le document par e-mail car ce patient ne possède pas d’adresse e-mail valide.',
+  err_invalid_adeli_number: 'Le numéro ADELI doit contenir exactement 11 chiffres.',
+  err_invalid_rpps_number: 'Le numéro RPPS doit contenir exactement 11 chiffres.',
+  err_invalid_pod_grade: 'Le grade POD doit être 1, 2 ou 3.',
+  err_invalid_prescription_type: 'Veuillez sélectionner un type d’ordonnance valide.',
+  err_invalid_care_location: 'Le lieu de soins doit être DOMICILE ou CABINET.',
+  err_invalid_annual_sessions: 'Le nombre de séances annuelles doit être compris entre 1 et 50.',
+  err_patient_pod_grade_required:
+    'Impossible de créer une ordonnance de gradation car ce patient n’a pas de grade POD (1, 2 ou 3).',
 };
 
 const dictionaries: Record<Locale, Record<TranslationKey, string>> = { en, fr };

@@ -49,6 +49,7 @@
   let universalHealthcareCoverage = $state(false);
   let longDurationDisease = $state(false);
   let diabeteNetworkId = $state<number | null>(null);
+  let podGrade = $state<number | null>(null);
 
   let countryOptions = $derived(
     countries.map((c) => ({
@@ -96,6 +97,7 @@
     universalHealthcareCoverage = false;
     longDurationDisease = false;
     diabeteNetworkId = null;
+    podGrade = null;
   }
 
   $effect(() => {
@@ -143,6 +145,7 @@
           universalHealthcareCoverage = Boolean(item.universal_healthcare_coverage);
           longDurationDisease = Boolean(item.long_duration_disease);
           diabeteNetworkId = item.diabete_network_id ?? null;
+          podGrade = item.pod_grade ?? null;
         }
       })
       .catch((err) => {
@@ -213,6 +216,7 @@
       universal_healthcare_coverage: universalHealthcareCoverage,
       long_duration_disease: longDurationDisease,
       diabete_network_id: parsedDiabeteNetworkId,
+      pod_grade: podGrade,
     };
 
     try {
@@ -574,6 +578,25 @@
                 />
                 {#if fieldErrors.diabete_network_id}
                   <p class="text-error mt-1 text-xs">{fieldErrors.diabete_network_id}</p>
+                {/if}
+              </div>
+
+              <div>
+                <label class="label" for="pat-pod-grade">
+                  <span class="label-text font-medium">{appState.tr('patientPodGrade')}</span>
+                </label>
+                <select
+                  id="pat-pod-grade"
+                  class={['select select-bordered w-full', fieldErrors.pod_grade && 'select-error']}
+                  bind:value={podGrade}
+                >
+                  <option value={null}>{appState.tr('patientPodGradeNone')}</option>
+                  <option value={1}>{appState.tr('patientPodGradeOption', { grade: 1 })}</option>
+                  <option value={2}>{appState.tr('patientPodGradeOption', { grade: 2 })}</option>
+                  <option value={3}>{appState.tr('patientPodGradeOption', { grade: 3 })}</option>
+                </select>
+                {#if fieldErrors.pod_grade}
+                  <p class="text-error mt-1 text-xs">{fieldErrors.pod_grade}</p>
                 {/if}
               </div>
             </div>

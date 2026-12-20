@@ -49,6 +49,9 @@ pub fn run() {
             commands::office::list_countries,
             commands::office::get_office,
             commands::office::update_office,
+            commands::office::get_office_signature,
+            commands::office::upload_office_signature,
+            commands::office::remove_office_signature,
             commands::practitioners::list_practitioners,
             commands::practitioners::get_practitioner,
             commands::practitioners::create_practitioner,
@@ -97,6 +100,11 @@ pub fn run() {
             commands::document_scans::get_document_scan,
             commands::document_scans::create_document_scan,
             commands::document_scans::open_document_scan_in_viewer,
+            commands::prescriptions::list_prescriptions,
+            commands::prescriptions::create_prescription,
+            commands::prescriptions::delete_prescription,
+            commands::prescriptions::open_prescription_pdf,
+            commands::prescriptions::send_prescription_mail,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

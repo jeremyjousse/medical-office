@@ -1,4 +1,4 @@
-use crate::models::{now_rails_timestamp, Office, User};
+use crate::models::{now_rails_timestamp, Office, User, OFFICE_BY_ID_SQL};
 use crate::seed::{COUNTRIES_SEED, SCHEMA_SQL};
 use serde::{Deserialize, Serialize};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -240,6 +240,8 @@ impl AppState {
             .await
             .map_err(|e| format!("Failed to open SQLite database: {e}"))?;
 
+        ensure_app_schema_migrations(&pool).await?;
+
         self.finalize_open(pool, db_path, preferred_user_id).await
     }
 
@@ -323,6 +325,92 @@ pub async fn validate_sqlite_schema(db_path: &Path) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+pub async fn ensure_app_schema_migrations(pool: &SqlitePool) -> Result<(), String> {
+    const OFFICE_NEW_COLUMNS: &[(&str, &str)] = &[
+        (
+            "practitioner_last_name",
+            "ALTER TABLE \"offices\" ADD COLUMN \"practitioner_last_name\" varchar",
+        ),
+        (
+            "practitioner_first_name",
+            "ALTER TABLE \"offices\" ADD COLUMN \"practitioner_first_name\" varchar",
+        ),
+        (
+            "practitioner_title",
+            "ALTER TABLE \"offices\" ADD COLUMN \"practitioner_title\" varchar",
+        ),
+        (
+            "adeli_number",
+            "ALTER TABLE \"offices\" ADD COLUMN \"adeli_number\" varchar",
+        ),
+        (
+            "rpps_number",
+            "ALTER TABLE \"offices\" ADD COLUMN \"rpps_number\" varchar",
+        ),
+        (
+            "signature_file",
+            "ALTER TABLE \"offices\" ADD COLUMN \"signature_file\" varchar",
+        ),
+    ];
+
+    let office_cols = table_columns_from_pragma(pool, "PRAGMA table_info(\"offices\")").await?;
+    for &(col, alter_sql) in OFFICE_NEW_COLUMNS {
+        if !office_cols.contains(col) {
+            sqlx::query(alter_sql)
+                .execute(pool)
+                .await
+                .map_err(|e| format!("Failed to migrate offices.{col}: {e}"))?;
+        }
+    }
+
+    let patient_cols = table_columns_from_pragma(pool, "PRAGMA table_info(\"patients\")").await?;
+    if !patient_cols.contains("pod_grade") {
+        sqlx::query("ALTER TABLE \"patients\" ADD COLUMN \"pod_grade\" integer")
+            .execute(pool)
+            .await
+            .map_err(|e| format!("Failed to migrate patients.pod_grade: {e}"))?;
+    }
+
+    sqlx::raw_sql(
+        r#"
+CREATE TABLE IF NOT EXISTS "prescriptions" (
+  "id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+  "user_id" integer NOT NULL,
+  "patient_id" integer NOT NULL,
+  "prescription_type" varchar NOT NULL,
+  "date" date NOT NULL,
+  "pod_grade" integer,
+  "care_location" varchar,
+  "annual_sessions" integer,
+  "note" text,
+  "created_at" datetime,
+  "updated_at" datetime
+);
+CREATE INDEX IF NOT EXISTS "index_prescriptions_on_patient_id" ON "prescriptions" ("patient_id");
+CREATE INDEX IF NOT EXISTS "index_prescriptions_on_user_id" ON "prescriptions" ("user_id");
+"#,
+    )
+    .execute(pool)
+    .await
+    .map_err(|e| format!("Failed to ensure prescriptions table: {e}"))?;
+
+    Ok(())
+}
+
+async fn table_columns_from_pragma(
+    pool: &SqlitePool,
+    pragma: &'static str,
+) -> Result<HashSet<String>, String> {
+    let rows = sqlx::query(pragma)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| format!("Failed to inspect table columns: {e}"))?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|r| r.try_get::<String, _>("name").ok())
+        .collect())
 }
 
 pub async fn initialize_empty_schema_and_seed(pool: &SqlitePool) -> Result<(), String> {
@@ -426,13 +514,11 @@ pub async fn resolve_active_user(
 
     let office = match user.office_id {
         Some(oid) => {
-            let existing = sqlx::query_as::<_, Office>(
-                "SELECT id, name, address, city, postal_code, country_id, phone, website, email, created_at, updated_at FROM offices WHERE id = ?",
-            )
-            .bind(oid)
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| format!("Failed to load office {oid}: {e}"))?;
+            let existing = sqlx::query_as::<_, Office>(OFFICE_BY_ID_SQL)
+                .bind(oid)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| format!("Failed to load office {oid}: {e}"))?;
 
             match existing {
                 Some(o) => o,
@@ -457,13 +543,11 @@ async fn attach_new_office(pool: &SqlitePool, user: &mut User) -> Result<Office,
         .map_err(|e| format!("Failed to link office to user: {e}"))?;
     user.office_id = Some(office_id);
 
-    sqlx::query_as::<_, Office>(
-        "SELECT id, name, address, city, postal_code, country_id, phone, website, email, created_at, updated_at FROM offices WHERE id = ?",
-    )
-    .bind(office_id)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| format!("Failed to fetch created office: {e}"))
+    sqlx::query_as::<_, Office>(OFFICE_BY_ID_SQL)
+        .bind(office_id)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| format!("Failed to fetch created office: {e}"))
 }
 
 async fn create_empty_office(pool: &SqlitePool) -> Result<i64, String> {
@@ -614,5 +698,66 @@ mod tests {
         // Verify switch_user rejects unknown user_id
         let switch_err = reloaded_state.switch_user(999).await.unwrap_err();
         assert!(switch_err.contains("999"));
+    }
+
+    #[tokio::test]
+    async fn migrates_pre_prescription_rails_db_non_destructively() {
+        let tmp = TempDir::new().unwrap();
+        let old_db = tmp.path().join("old_rails.sqlite3");
+        {
+            let opts = SqliteConnectOptions::new()
+                .filename(&old_db)
+                .create_if_missing(true);
+            let p = SqlitePoolOptions::new().connect_with(opts).await.unwrap();
+            // Create the original 12 Rails tables without pod_grade, practitioner columns, or prescriptions
+            let legacy_sql = r#"
+CREATE TABLE "bank_accounts" ("id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "bank_name" varchar, "bank_check_deposit_number" integer, "user_id" integer, "created_at" datetime, "updated_at" datetime, "account_number" integer);
+CREATE TABLE "bank_deposits" ("id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "deposit_type" integer, "number" integer, "amount" decimal, "created_at" datetime, "updated_at" datetime, "user_id" integer, "deposit_date" date, "bank_account_id" integer);
+CREATE TABLE "countries" ("id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "name" varchar, "iso" varchar);
+CREATE TABLE "document_scans" ("id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "patient_id" integer, "user_id" integer, "file" varchar, "created_at" datetime, "updated_at" datetime, "title" varchar);
+CREATE TABLE "medical_treatment_types" ("id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "name" varchar, "price" decimal, "user_id" integer, "created_at" datetime, "updated_at" datetime);
+CREATE TABLE "medical_treatments" ("id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "user_id" integer, "patient_id" integer, "date" date, "location_id" integer, "treatment_type_id" integer, "price" decimal, "note" text, "created_at" datetime, "updated_at" datetime, "medical_treatment_type_id" integer, "status" integer DEFAULT 0);
+CREATE TABLE "offices" ("id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "name" varchar, "address" varchar, "city" varchar, "postal_code" varchar, "country_id" integer, "phone" varchar, "website" varchar, "email" varchar, "created_at" datetime, "updated_at" datetime);
+CREATE TABLE "patients" ("id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "first_name" varchar, "last_name" varchar, "birthdate" date, "profession" varchar, "phone" varchar, "mobile_phone" varchar, "email" varchar, "address" varchar, "postal_code" varchar, "city" varchar, "country_id" integer, "national_insurance_number" varchar, "family_doctor_id" integer, "physical_therapists_id" integer, "osteopath_id" integer, "legal_guardian_id" integer, "note" text, "diabetic" boolean, "universal_healthcare_coverage" boolean, "long_duration_disease" boolean, "diabete_network_id" integer, "user_id" integer, "created_at" datetime, "updated_at" datetime);
+CREATE TABLE "payment_bank_checks" ("id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "account_owner" varchar, "bank_name" varchar, "check_number" varchar, "amount" decimal, "status" integer, "bank_deposit_id" integer, "payment_id" integer, "created_at" datetime, "updated_at" datetime, "user_id" integer);
+CREATE TABLE "payments" ("id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "medical_treatment_id" integer, "paid_at" date, "payment_type" integer, "amount" decimal, "created_at" datetime, "updated_at" datetime, "user_id" integer, "bank_deposit_id" integer);
+CREATE TABLE "practitioners" ("id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "first_name" varchar, "last_name" varchar, "phone" varchar, "mobile_phone" varchar, "email" varchar, "address" varchar, "postal_code" varchar, "city" varchar, "country_id" integer, "note" text, "speciality_id" integer, "created_at" datetime, "updated_at" datetime, "user_id" integer);
+CREATE TABLE "users" ("id" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, "email" varchar DEFAULT '' NOT NULL, "encrypted_password" varchar DEFAULT '' NOT NULL, "sign_in_count" integer DEFAULT 0 NOT NULL, "created_at" datetime, "updated_at" datetime, "office_id" integer);
+INSERT INTO offices (id, name, address, city, postal_code, country_id, phone, email) VALUES (1, 'Legacy Office', '1 Rue Test', 'Lyon', '69001', 75, '0472000000', 'legacy@cabinet.fr');
+INSERT INTO users (id, email, office_id) VALUES (1, 'legacy@cabinet.fr', 1);
+INSERT INTO patients (id, first_name, last_name, city, country_id, diabetic, user_id) VALUES (1, 'Jean', 'Legacy', 'Lyon', 75, 't', 1);
+"#;
+            sqlx::raw_sql(legacy_sql).execute(&p).await.unwrap();
+            p.close().await;
+        }
+
+        let state = AppState::new(tmp.path().join("app_data"));
+        let status = state.import_sqlite_db(&old_db).await.unwrap();
+        assert!(status.initialized);
+        assert_eq!(
+            status.office.as_ref().and_then(|o| o.name.as_deref()),
+            Some("Legacy Office")
+        );
+
+        let pool = state.require_pool().await.unwrap();
+        let office_cols = table_columns_from_pragma(&pool, "PRAGMA table_info(\"offices\")")
+            .await
+            .unwrap();
+        assert!(office_cols.contains("adeli_number"));
+        assert!(office_cols.contains("rpps_number"));
+        assert!(office_cols.contains("signature_file"));
+
+        let patient_cols = table_columns_from_pragma(&pool, "PRAGMA table_info(\"patients\")")
+            .await
+            .unwrap();
+        assert!(patient_cols.contains("pod_grade"));
+
+        let rx_exists: Option<String> = sqlx::query_scalar(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'prescriptions'",
+        )
+        .fetch_optional(&pool)
+        .await
+        .unwrap();
+        assert_eq!(rx_exists.as_deref(), Some("prescriptions"));
     }
 }

@@ -642,6 +642,7 @@ mod tests {
                 universal_healthcare_coverage: false,
                 long_duration_disease: false,
                 diabete_network_id: None,
+                pod_grade: None,
             },
         )
         .await

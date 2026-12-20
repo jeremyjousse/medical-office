@@ -12,7 +12,8 @@ use medical_office_lib::commands::document_scans::{
     CreateDocumentScanInput,
 };
 use medical_office_lib::commands::office::{
-    get_home_summary_inner, list_countries_inner, update_office_inner, OfficeInput,
+    get_home_summary_inner, list_countries_inner, load_office_signature_for_pdf,
+    update_office_inner, upload_office_signature_inner, OfficeInput,
 };
 use medical_office_lib::commands::patients::{
     create_patient_inner, finder_patients_inner, get_patient_inner, list_patients_inner,
@@ -25,6 +26,10 @@ use medical_office_lib::commands::payments::{
 use medical_office_lib::commands::practitioners::{
     create_practitioner_inner, list_practitioners_inner, update_practitioner_inner,
     PractitionerFilter, PractitionerInput,
+};
+use medical_office_lib::commands::prescriptions::{
+    create_prescription_inner, list_prescriptions_inner, prepare_prescription_pdf_inner,
+    CreatePrescriptionInput, PRESCRIPTION_TYPE_INSOLES, PRESCRIPTION_TYPE_POD_GRADATION,
 };
 use medical_office_lib::commands::treatment_types::{
     create_treatment_type_inner, list_treatment_types_inner, update_treatment_type_inner,
@@ -181,6 +186,11 @@ async fn e2e_rails_sqlite_import_full_crud_and_zero_schema_drift() {
             phone: "0472000000".to_string(),
             website: Some("https://cabinet.fr".to_string()),
             email: "contact@cabinet.fr".to_string(),
+            practitioner_last_name: Some("Jousse".to_string()),
+            practitioner_first_name: Some("Jérémy".to_string()),
+            practitioner_title: Some("Pédicure-Podologue DE".to_string()),
+            adeli_number: Some("69701234567".to_string()),
+            rpps_number: Some("10101234567".to_string()),
         },
     )
     .await
@@ -330,12 +340,14 @@ async fn e2e_rails_sqlite_import_full_crud_and_zero_schema_drift() {
             universal_healthcare_coverage: false,
             long_duration_disease: false,
             diabete_network_id: None,
+            pod_grade: Some(2),
         },
     )
     .await
     .unwrap();
     assert_eq!(new_patient.first_name.as_deref(), Some("Sophie"));
     assert_eq!(new_patient.last_name.as_deref(), Some("Moreau"));
+    assert_eq!(new_patient.pod_grade, Some(2));
 
     update_patient_inner(
         &pool,
@@ -363,6 +375,7 @@ async fn e2e_rails_sqlite_import_full_crud_and_zero_schema_drift() {
             universal_healthcare_coverage: false,
             long_duration_disease: false,
             diabete_network_id: None,
+            pod_grade: Some(2),
         },
     )
     .await
@@ -581,6 +594,73 @@ async fn e2e_rails_sqlite_import_full_crud_and_zero_schema_drift() {
             .await
             .is_ok()
     );
+
+    // Office signature upload + signed prescription PDF generation
+    let sig_file = upload_src.join("signature.png");
+    DynamicImage::ImageRgba8(ImageBuffer::from_pixel(
+        80,
+        40,
+        Rgba([0u8, 0u8, 0u8, 180u8]),
+    ))
+    .save_with_format(&sig_file, ImageFormat::Png)
+    .unwrap();
+    let sig_view = upload_office_signature_inner(&pool, &app_dir, office.id, &sig_file)
+        .await
+        .unwrap();
+    assert!(sig_view.signature_exists);
+    let (_, _, signed_office) = state.require_active_context().await.unwrap();
+    let sig_img = load_office_signature_for_pdf(&app_dir, &signed_office);
+    assert!(sig_img.is_some());
+
+    let rx_insoles = create_prescription_inner(
+        &pool,
+        user.id,
+        CreatePrescriptionInput {
+            patient_id: new_patient.id,
+            prescription_type: PRESCRIPTION_TYPE_INSOLES.to_string(),
+            date: "2026-04-10".to_string(),
+            care_location: None,
+            annual_sessions: None,
+            note: None,
+        },
+    )
+    .await
+    .unwrap();
+    let rx_pod = create_prescription_inner(
+        &pool,
+        user.id,
+        CreatePrescriptionInput {
+            patient_id: new_patient.id,
+            prescription_type: PRESCRIPTION_TYPE_POD_GRADATION.to_string(),
+            date: "2026-04-11".to_string(),
+            care_location: Some("DOMICILE".to_string()),
+            annual_sessions: Some(5),
+            note: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        list_prescriptions_inner(&pool, user.id, new_patient.id)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    let pod_pdf = prepare_prescription_pdf_inner(
+        &pool,
+        user.id,
+        signed_office,
+        rx_pod.id,
+        PdfLocale::Fr,
+        sig_img,
+    )
+    .await
+    .unwrap();
+    assert!(pod_pdf.starts_with(b"%PDF-1.4\n"));
+    assert!(pod_pdf.ends_with(b"%%EOF\n"));
+    assert!(String::from_utf8_lossy(&pod_pdf).contains("/Subtype /Image"));
+    assert!(rx_insoles.id > 0);
 
     // 4. Export DB and verify zero schema drift against pre-import Rails DB
     let exported_db = tmp.path().join("exported.sqlite3");

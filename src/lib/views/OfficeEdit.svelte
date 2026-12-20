@@ -1,11 +1,25 @@
 <script lang="ts">
-  import { ArrowLeft, Save } from '@lucide/svelte';
-  import { getOffice, listCountries, parseApiError, updateOffice, type Country } from '../api';
+  import { ArrowLeft, ImageUp, Save, Trash2 } from '@lucide/svelte';
+  import {
+    getOffice,
+    getOfficeSignature,
+    listCountries,
+    parseApiError,
+    pickSignatureImageFile,
+    removeOfficeSignature,
+    scanAssetUrl,
+    updateOffice,
+    uploadOfficeSignature,
+    type Country,
+    type OfficeSignatureView,
+  } from '../api';
   import SearchSelect from '../components/SearchSelect.svelte';
   import { appState } from '../state.svelte';
 
   let loading = $state(true);
   let saving = $state(false);
+  let signatureBusy = $state(false);
+  let signatureRevision = $state(0);
   let countries = $state<Country[]>([]);
   let fieldErrors = $state<Record<string, string>>({});
 
@@ -17,6 +31,12 @@
   let phone = $state('');
   let website = $state('');
   let email = $state('');
+  let practitionerLastName = $state('');
+  let practitionerFirstName = $state('');
+  let practitionerTitle = $state('');
+  let adeliNumber = $state('');
+  let rppsNumber = $state('');
+  let signature = $state<OfficeSignatureView | null>(null);
 
   let countryOptions = $derived(
     countries.map((c) => ({
@@ -33,8 +53,8 @@
     loading = true;
     fieldErrors = {};
 
-    Promise.all([getOffice(), listCountries()])
-      .then(([office, allCountries]) => {
+    Promise.all([getOffice(), listCountries(), getOfficeSignature()])
+      .then(([office, allCountries, sig]) => {
         if (cancelled) return;
         countries = allCountries;
         name = office.name ?? '';
@@ -45,6 +65,12 @@
         phone = office.phone ?? '';
         website = office.website ?? '';
         email = office.email ?? '';
+        practitionerLastName = office.practitioner_last_name ?? '';
+        practitionerFirstName = office.practitioner_first_name ?? '';
+        practitionerTitle = office.practitioner_title ?? '';
+        adeliNumber = office.adeli_number ?? '';
+        rppsNumber = office.rpps_number ?? '';
+        signature = sig;
       })
       .catch((err) => {
         if (!cancelled) {
@@ -74,6 +100,11 @@
         phone,
         website: website.trim() ? website : null,
         email,
+        practitioner_last_name: practitionerLastName.trim() ? practitionerLastName : null,
+        practitioner_first_name: practitionerFirstName.trim() ? practitionerFirstName : null,
+        practitioner_title: practitionerTitle.trim() ? practitionerTitle : null,
+        adeli_number: adeliNumber.trim() ? adeliNumber : null,
+        rpps_number: rppsNumber.trim() ? rppsNumber : null,
       });
       await appState.refreshDbStatus();
       appState.addFlash('success', appState.tr('officeUpdatedSuccess'));
@@ -86,6 +117,36 @@
       }
     } finally {
       saving = false;
+    }
+  }
+
+  async function handleUploadSignature() {
+    try {
+      const selected = await pickSignatureImageFile();
+      if (!selected) return;
+      signatureBusy = true;
+      signature = await uploadOfficeSignature(selected);
+      signatureRevision += 1;
+      await appState.refreshDbStatus();
+      appState.addFlash('success', appState.tr('officeSignatureUploadedSuccess'));
+    } catch (err) {
+      appState.addFlash('error', parseApiError(err, appState.locale).message);
+    } finally {
+      signatureBusy = false;
+    }
+  }
+
+  async function handleRemoveSignature() {
+    signatureBusy = true;
+    try {
+      signature = await removeOfficeSignature();
+      signatureRevision += 1;
+      await appState.refreshDbStatus();
+      appState.addFlash('success', appState.tr('officeSignatureRemovedSuccess'));
+    } catch (err) {
+      appState.addFlash('error', parseApiError(err, appState.locale).message);
+    } finally {
+      signatureBusy = false;
     }
   }
 </script>
@@ -229,6 +290,156 @@
               {#if fieldErrors.website}
                 <p class="text-error mt-1 text-xs">{fieldErrors.website}</p>
               {/if}
+            </div>
+          </div>
+
+          <div class="border-base-200 space-y-4 border-t pt-4">
+            <h2 class="text-base font-semibold">{appState.tr('officePractitionerSection')}</h2>
+            <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div>
+                <label class="label" for="office-prac-last-name">
+                  <span class="label-text font-medium">
+                    {appState.tr('officePractitionerLastName')}
+                  </span>
+                </label>
+                <input
+                  id="office-prac-last-name"
+                  type="text"
+                  class={[
+                    'input input-bordered w-full',
+                    fieldErrors.practitioner_last_name && 'input-error',
+                  ]}
+                  bind:value={practitionerLastName}
+                />
+                {#if fieldErrors.practitioner_last_name}
+                  <p class="text-error mt-1 text-xs">{fieldErrors.practitioner_last_name}</p>
+                {/if}
+              </div>
+
+              <div>
+                <label class="label" for="office-prac-first-name">
+                  <span class="label-text font-medium">
+                    {appState.tr('officePractitionerFirstName')}
+                  </span>
+                </label>
+                <input
+                  id="office-prac-first-name"
+                  type="text"
+                  class={[
+                    'input input-bordered w-full',
+                    fieldErrors.practitioner_first_name && 'input-error',
+                  ]}
+                  bind:value={practitionerFirstName}
+                />
+                {#if fieldErrors.practitioner_first_name}
+                  <p class="text-error mt-1 text-xs">{fieldErrors.practitioner_first_name}</p>
+                {/if}
+              </div>
+
+              <div class="md:col-span-2">
+                <label class="label" for="office-prac-title">
+                  <span class="label-text font-medium">
+                    {appState.tr('officePractitionerTitle')}
+                  </span>
+                </label>
+                <input
+                  id="office-prac-title"
+                  type="text"
+                  placeholder="Pédicure-Podologue DE"
+                  class={[
+                    'input input-bordered w-full',
+                    fieldErrors.practitioner_title && 'input-error',
+                  ]}
+                  bind:value={practitionerTitle}
+                />
+                {#if fieldErrors.practitioner_title}
+                  <p class="text-error mt-1 text-xs">{fieldErrors.practitioner_title}</p>
+                {/if}
+              </div>
+
+              <div>
+                <label class="label" for="office-adeli">
+                  <span class="label-text font-medium">{appState.tr('officeAdeliNumber')}</span>
+                </label>
+                <input
+                  id="office-adeli"
+                  type="text"
+                  inputmode="numeric"
+                  placeholder={appState.tr('officeElevenDigitsPlaceholder')}
+                  class={['input input-bordered w-full', fieldErrors.adeli_number && 'input-error']}
+                  bind:value={adeliNumber}
+                />
+                {#if fieldErrors.adeli_number}
+                  <p class="text-error mt-1 text-xs">{fieldErrors.adeli_number}</p>
+                {/if}
+              </div>
+
+              <div>
+                <label class="label" for="office-rpps">
+                  <span class="label-text font-medium">{appState.tr('officeRppsNumber')}</span>
+                </label>
+                <input
+                  id="office-rpps"
+                  type="text"
+                  inputmode="numeric"
+                  placeholder={appState.tr('officeElevenDigitsPlaceholder')}
+                  class={['input input-bordered w-full', fieldErrors.rpps_number && 'input-error']}
+                  bind:value={rppsNumber}
+                />
+                {#if fieldErrors.rpps_number}
+                  <p class="text-error mt-1 text-xs">{fieldErrors.rpps_number}</p>
+                {/if}
+              </div>
+            </div>
+          </div>
+
+          <div class="border-base-200 space-y-3 border-t pt-4">
+            <div>
+              <h2 class="text-base font-semibold">{appState.tr('officeSignatureSection')}</h2>
+              <p class="text-base-content/70 text-xs">{appState.tr('officeSignatureHint')}</p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-4">
+              {#if signature?.signature_exists && signature.signature_path}
+                <div class="border-base-300 rounded-lg border bg-white p-2">
+                  <img
+                    src={`${scanAssetUrl(signature.signature_path)}?v=${signatureRevision}`}
+                    alt={appState.tr('officeSignatureSection')}
+                    class="max-h-20 max-w-52 object-contain"
+                  />
+                </div>
+              {:else}
+                <span class="text-base-content/60 text-sm">
+                  {appState.tr('officeSignatureNone')}
+                </span>
+              {/if}
+
+              <div class="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  class="btn btn-outline btn-sm"
+                  disabled={signatureBusy}
+                  onclick={handleUploadSignature}
+                >
+                  {#if signatureBusy}
+                    <span class="loading loading-spinner loading-xs"></span>
+                  {:else}
+                    <ImageUp class="h-4 w-4" />
+                  {/if}
+                  {appState.tr('officeSignatureUpload')}
+                </button>
+                {#if signature?.signature_exists}
+                  <button
+                    type="button"
+                    class="btn btn-ghost btn-sm text-error"
+                    disabled={signatureBusy}
+                    onclick={handleRemoveSignature}
+                  >
+                    <Trash2 class="h-4 w-4" />
+                    {appState.tr('officeSignatureRemove')}
+                  </button>
+                {/if}
+              </div>
             </div>
           </div>
 
