@@ -335,3 +335,145 @@ async fn prepares_treatment_invoice_and_enforces_valid_patient_email_guard() {
     .unwrap_err();
     assert!(matches!(other_user_err, AppError::NotFound { .. }));
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "End-to-end test covering mobile phone guard, preview, custom body, and validation"
+)]
+async fn prepares_treatment_invoice_message_with_sanitized_mobile_phone_only() {
+    let (pool, user_id, patient_landline_only, tt_id) = setup_fixture().await;
+    let (_, mut office) = resolve_active_user(&pool, Some(user_id)).await.unwrap();
+    office.name = Some("Cabinet Lyon".to_string());
+
+    // Landline in `phone` must not be used when `mobile_phone` is absent
+    sqlx::query("UPDATE patients SET phone = ? WHERE id = ?")
+        .bind("04 72 11 22 33")
+        .bind(patient_landline_only)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let t_no_mobile = create_treatment_inner(
+        &pool,
+        user_id,
+        MedicalTreatmentInput {
+            patient_id: Some(patient_landline_only),
+            date: "2026-04-06".to_string(),
+            location_id: Some(1),
+            medical_treatment_type_id: Some(tt_id),
+            price: Some(50.0),
+            note: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    let err = prepare_treatment_invoice_message_preview_inner(
+        &pool,
+        user_id,
+        office.clone(),
+        t_no_mobile.id,
+        PdfLocale::Fr,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        AppError::Blocked { ref code, .. } if code == "patient_mobile_phone_required"
+    ));
+
+    // Patient with mobile_phone and no email succeeds
+    let mut mobile_patient = sample_patient_input(Some("Lucas"), "Moreau");
+    mobile_patient.email = None;
+    mobile_patient.mobile_phone = Some("+33 (0)6 98 76 54 32".to_string());
+    let pat_ok = create_patient_inner(&pool, user_id, mobile_patient)
+        .await
+        .unwrap();
+
+    let t_ok = create_treatment_inner(
+        &pool,
+        user_id,
+        MedicalTreatmentInput {
+            patient_id: Some(pat_ok.id),
+            date: "2026-04-06".to_string(),
+            location_id: Some(2),
+            medical_treatment_type_id: Some(tt_id),
+            price: Some(50.0),
+            note: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    let preview = prepare_treatment_invoice_message_preview_inner(
+        &pool,
+        user_id,
+        office.clone(),
+        t_ok.id,
+        PdfLocale::Fr,
+    )
+    .await
+    .unwrap();
+    assert_eq!(preview.recipient_phone, "+33698765432");
+    assert_eq!(preview.patient_name, "Lucas Moreau");
+    assert_eq!(preview.attachment_name, format!("facture-{}.pdf", t_ok.id));
+    assert!(preview.message_body.contains("Bonjour Lucas Moreau,"));
+
+    let msg = prepare_treatment_invoice_message_inner(
+        &pool,
+        user_id,
+        office.clone(),
+        t_ok.id,
+        PdfLocale::En,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(msg.recipient_phone.as_str(), "+33698765432");
+    assert_eq!(msg.attachment_name, format!("invoice-{}.pdf", t_ok.id));
+    assert!(msg.body.contains("Hello Lucas Moreau,"));
+    assert!(msg.pdf_bytes.starts_with(b"%PDF-1.4\n"));
+
+    let custom_msg = prepare_treatment_invoice_message_inner(
+        &pool,
+        user_id,
+        office.clone(),
+        t_ok.id,
+        PdfLocale::Fr,
+        None,
+        Some("  Bonjour Lucas, voici votre facture.  "),
+    )
+    .await
+    .unwrap();
+    assert_eq!(custom_msg.body, "Bonjour Lucas, voici votre facture.");
+
+    let empty_msg_err = prepare_treatment_invoice_message_inner(
+        &pool,
+        user_id,
+        office.clone(),
+        t_ok.id,
+        PdfLocale::Fr,
+        None,
+        Some("   "),
+    )
+    .await
+    .unwrap_err();
+    assert!(empty_msg_err
+        .validation_errors()
+        .unwrap()
+        .iter()
+        .any(|f| f.field == "message_body" && f.code == "required"));
+
+    let other_err = prepare_treatment_invoice_message_preview_inner(
+        &pool,
+        user_id + 999,
+        office,
+        t_ok.id,
+        PdfLocale::Fr,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(other_err, AppError::NotFound { .. }));
+}

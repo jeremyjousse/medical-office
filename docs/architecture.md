@@ -38,10 +38,10 @@ SQLite Pool + Local Filesystem (AppState in src-tauri/src/db.rs)
   - `office.rs`: Home unpaid count summary, countries list, office/practitioner profile read/update, and `PNG`/`JPEG` signature upload/removal.
   - `practitioners.rs`, `treatment_types.rs`, `bank_accounts.rs`: Paginated/filtered reference CRUD.
   - `patients.rs`: CRUD, `pod_grade` (`1`–`3`) validation, autocomplete finder, delete guards, and Google Contacts CSV import (`encoding_rs` UTF-16LE/UTF-8 + `csv` crate).
-  - `treatments.rs`: Treatment CRUD, price lookup (`price_finder`), automatic `paid`/`unpaid` status management, and invoice PDF preparation with Apple Mail compose draft launch (`send_treatment_invoice_mail`).
+  - `treatments.rs`: Treatment CRUD, price lookup (`price_finder`), automatic `paid`/`unpaid` status management, and invoice PDF delivery via Apple Mail (`send_treatment_invoice_mail`) or Apple Messages (`prepare_treatment_invoice_message`, `send_treatment_invoice_message`).
   - `payments.rs`: Payment CRUD with check sub-records (`payment_bank_checks`), sum-rule validation (`sum(payments) <= treatment.price`), grouped daily payment listing, and PDF export (`open_payment_listing_pdf`).
   - `bank_deposits.rs`: Atomic check/cash deposit creation and deletion inside SQLite transactions, plus deposit slip PDF export (`open_bank_deposit_pdf`).
   - `document_scans.rs`: Extension-allowlisted (`jpg`, `jpeg`, `gif`, `png`, `pdf`) scan ingestion, 100×100 aspect-fit thumbnail generation (`image` crate), and native macOS viewer launch (`open`).
-  - `prescriptions.rs`: Patient orthopedic insole and POD gradation prescription CRUD, `pod_grade` guard, on-the-fly macOS Preview opening, and Apple Mail draft attachment (`send_prescription_mail`).
+  - `prescriptions.rs`: Patient orthopedic insole and POD gradation prescription CRUD, `pod_grade` guard, on-the-fly macOS Preview opening, Apple Mail draft attachment (`send_prescription_mail`), and Apple Messages delivery (`prepare_prescription_message`, `send_prescription_message`).
 - **PDF Generation (`pdf.rs`)**: Pure-Rust A4 PDF 1.4 builder (`Helvetica` + `WinAnsiEncoding` + JPEG XObject signature embedding) producing temporary `.pdf` files for bank deposit slips, payment listings, treatment invoices, and prescriptions.
 - **Validation & Errors (`error.rs`)**: Structured `AppError` (`Validation`, `Blocked`, `NotFound`, `Message`) mapped to localized messages in `src/lib/api.ts`.

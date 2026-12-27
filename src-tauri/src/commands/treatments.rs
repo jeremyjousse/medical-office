@@ -3,7 +3,11 @@ mod invoice;
 mod tests;
 
 pub use crate::models::MedicalTreatmentView;
-pub use invoice::{prepare_treatment_invoice_inner, PreparedTreatmentInvoice};
+pub use invoice::{
+    prepare_treatment_invoice_inner, prepare_treatment_invoice_message_inner,
+    prepare_treatment_invoice_message_preview_inner, PreparedTreatmentInvoice,
+    PreparedTreatmentInvoiceMessage,
+};
 
 use crate::commands::office::load_office_signature_async;
 use crate::commands::treatment_types::get_treatment_type_inner;
@@ -14,7 +18,7 @@ use crate::models::{
     MedicalTreatmentType, PaginatedResult, Payment, RailsDecimal, MAX_LISTING_PER_PAGE,
 };
 use crate::pdf::PdfLocale;
-use crate::platform::send_pdf_mail_draft;
+use crate::platform::{send_pdf_apple_message, send_pdf_mail_draft, PreparedMessagePreview};
 use serde::{Deserialize, Serialize};
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 use tauri::State;
@@ -158,6 +162,49 @@ pub async fn send_treatment_invoice_mail(
         format!("treatment-invoice-{id}"),
         prepared.recipient_email,
         prepared.subject,
+        prepared.body,
+        prepared.pdf_bytes,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn prepare_treatment_invoice_message(
+    id: i64,
+    locale: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<PreparedMessagePreview, AppError> {
+    let (pool, user, office) = state.require_active_context().await?;
+    let pdf_locale = PdfLocale::from_opt(locale.as_deref());
+
+    prepare_treatment_invoice_message_preview_inner(&pool, user.id, office, id, pdf_locale).await
+}
+
+#[tauri::command]
+pub async fn send_treatment_invoice_message(
+    id: i64,
+    locale: Option<String>,
+    message_body: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), AppError> {
+    let (pool, user, office) = state.require_active_context().await?;
+    let pdf_locale = PdfLocale::from_opt(locale.as_deref());
+    let signature = load_office_signature_async(&state.app_data_dir, &office).await?;
+
+    let prepared = prepare_treatment_invoice_message_inner(
+        &pool,
+        user.id,
+        office,
+        id,
+        pdf_locale,
+        signature,
+        message_body.as_deref(),
+    )
+    .await?;
+    send_pdf_apple_message(
+        format!("treatment-invoice-{id}"),
+        prepared.attachment_name,
+        prepared.recipient_phone,
         prepared.body,
         prepared.pdf_bytes,
     )

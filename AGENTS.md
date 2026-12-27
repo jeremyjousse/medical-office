@@ -18,7 +18,7 @@ See `docs/architecture.md` and `docs/database.md` for detailed diagrams and sche
 - `src/lib/api.ts`: Single IPC boundary wrapping `@tauri-apps/api/core` (`invoke`, `convertFileSrc`), `@tauri-apps/api/event` (`listen`), `@tauri-apps/api/app` (`getVersion`), `@tauri-apps/plugin-dialog` (`open`, `save`), `@tauri-apps/plugin-updater` (`check`), and `@tauri-apps/plugin-process` (`relaunch`), plus TypeScript DTOs and `parseApiError`.
 - `src/lib/state.svelte.ts`: Svelte 5 runes singleton (`appState`) managing DB initialization state, hash routing, active user/office, filters, locale, flash messages, and in-app updater state.
 - `src/lib/i18n.ts`: Bilingual EN/FR dictionary and error-code translator.
-- `src/lib/components/`: Reusable UI components (`Navbar`, `Flash`, `Modal`, `UpdateModal`, `Pagination`, `SearchSelect`, `PatientAutocomplete`, `PatientPrescriptions`, `TreatmentForm`, `PaymentForm`).
+- `src/lib/components/`: Reusable UI components (`Navbar`, `Flash`, `Modal`, `MessageConfirmModal`, `UpdateModal`, `Pagination`, `SearchSelect`, `PatientAutocomplete`, `PatientPrescriptions`, `TreatmentForm`, `PaymentForm`).
 - `src/lib/views/`: Feature views (`SetupDb`, `Home`, `OfficeEdit`, `PatientsList`, `PatientShow`, `PatientForm`, `PatientImport`, `Practitioners`, `TreatmentTypes`, `Treatments`, `TreatmentShow`, `Payments`, `PaymentListing`, `BankAccounts`, `BankDeposits`).
 
 - **Frontend Rules:**
@@ -34,8 +34,8 @@ See `docs/architecture.md` and `docs/database.md` for detailed diagrams and sche
 - `src-tauri/src/db.rs`: `AppState` (`SqlitePool` + `active_user_id` behind `RwLock`), SQLite schema validation, empty DB creation/seeding, import/export (`VACUUM INTO`), and `settings.json` persistence in `app_data_dir`.
 - `src-tauri/src/models.rs` (+ `src-tauri/src/models/views.rs`): Domain structs, shared view/report DTOs, `RailsBool` / `RailsDecimal` SQLx codecs, integer-cents helpers, pagination, and date helpers.
 - `src-tauri/src/pdf.rs` (+ `src-tauri/src/pdf/{builder,clinical_docs,reports}.rs`): A4 PDF 1.4 generator (`Helvetica` + `WinAnsiEncoding` + JPEG XObject signatures) for bank deposit slips, payment listings, treatment invoices, and prescriptions.
-- `src-tauri/src/platform.rs`: Cross-cutting macOS OS helpers (default viewer `open`, Apple Mail `osascript` draft automation, temp PDF viewer/mail async dispatch).
-- `src-tauri/Info.plist`: macOS bundle metadata (`NSAppleEventsUsageDescription` for Apple Mail draft automation).
+- `src-tauri/src/platform.rs`: Cross-cutting macOS OS helpers (default viewer `open`, Apple Mail draft and Apple Messages `osascript` automation, `mobile_phone` sanitization, temp PDF staging/viewer async dispatch).
+- `src-tauri/Info.plist`: macOS bundle metadata (`NSAppleEventsUsageDescription` for Apple Mail and Apple Messages automation).
 - `src-tauri/src/error.rs`: `AppError` (`Validation`, `Blocked`, `NotFound`, `Message`), `ValidationBuilder`, email/URL validators, and `escape_like_pattern`.
 - `src-tauri/src/seed.rs`: `SCHEMA_SQL` and the 251 `COUNTRIES_SEED` rows.
 - `src-tauri/src/commands.rs` (+ `src-tauri/src/commands/*.rs`): Domain command modules (`db_setup`, `office`, `practitioners`, `treatment_types`, `bank_accounts`, `patients`, `treatments`, `payments`, `bank_deposits`, `document_scans`, `prescriptions`) using Rust 2018+ sibling submodules where split.
@@ -51,6 +51,7 @@ See `docs/architecture.md` and `docs/database.md` for detailed diagrams and sche
 - Annotate all inbound `*Input` and `*Filter` structs with `#[serde(deny_unknown_fields)]`.
 - Keep the module dependency graph strictly acyclic (`commands -> pdf -> models`, `commands -> platform -> {pdf, models, error}`), verified via `deslop-please --lang rust`.
 - **Data-Carrying Domain Enums** (`rust-best-practices` Rule 11): Model variant-specific domain rules with data-carrying Rust enums (e.g., `PrescriptionSpec`) at validation boundaries rather than parallel optional fields.
+- **Validated Newtypes** (`rust-best-practices` Rule 11): Wrap validated domain handles with newtypes (e.g., `SanitizedMobilePhone`) so unvalidated `String` values cannot be passed or transposed at transport boundaries.
 
 ### Synchronization & Tooling Baseline
 

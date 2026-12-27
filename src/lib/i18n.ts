@@ -268,12 +268,15 @@ const en = {
   prescriptionOpenPdf: 'Open PDF',
   prescriptionSendMail: 'Send by email',
   prescriptionSendingMail: 'Preparing...',
+  prescriptionSendMessage: 'Send by SMS',
+  prescriptionSendingMessage: 'Preparing...',
   prescriptionNoRecords: 'No prescriptions recorded.',
   prescriptionPodGradeRequiredNotice:
     'Set a POD grade (1, 2, or 3) on this patient before creating a POD gradation prescription.',
   prescriptionCreatedSuccess: 'Prescription was successfully created.',
   prescriptionDeletedSuccess: 'Prescription was successfully deleted.',
   prescriptionMailPrepared: 'Prescription email draft opened in Apple Mail.',
+  prescriptionMessageSent: 'Prescription sent via Apple Messages.',
   prescriptionDeleteConfirmTitle: 'Delete prescription?',
   prescriptionDeleteConfirmBody:
     'Are you sure you want to delete this prescription from {date}? This action cannot be undone.',
@@ -314,6 +317,19 @@ const en = {
   treatmentSendInvoiceMail: 'Send invoice by mail',
   treatmentSendingInvoiceMail: 'Preparing email...',
   treatmentInvoiceMailPrepared: 'Invoice email draft opened in Apple Mail.',
+  treatmentSendInvoiceMessage: 'Send invoice by SMS',
+  treatmentSendingInvoiceMessage: 'Preparing SMS...',
+  treatmentInvoiceMessageSent: 'Invoice sent via Apple Messages.',
+
+  // Apple Messages Confirmation
+  messageConfirmTitle: 'Send via Apple Messages',
+  messageConfirmNotice:
+    'Review or edit the message below. Apple Messages will immediately send it with the PDF attachment to this mobile number.',
+  messageConfirmRecipient: 'Recipient',
+  messageConfirmMobilePhone: 'Mobile phone',
+  messageConfirmAttachment: 'PDF attachment',
+  messageConfirmBody: 'Message',
+  messageConfirmSendBtn: 'Send now',
 
   // Payments
   paymentsTitle: 'Payments',
@@ -424,6 +440,8 @@ const en = {
   err_invalid_bank_check: 'One or more selected checks are invalid or already cashed.',
   err_patient_email_required:
     'Cannot send document by email because this patient does not have a valid email address.',
+  err_patient_mobile_phone_required:
+    'Cannot send document via Apple Messages because this patient does not have a valid mobile phone number.',
   err_invalid_adeli_number: 'ADELI number must contain exactly 11 digits.',
   err_invalid_rpps_number: 'RPPS number must contain exactly 11 digits.',
   err_invalid_pod_grade: 'POD grade must be 1, 2, or 3.',
@@ -705,12 +723,15 @@ const fr: Record<TranslationKey, string> = {
   prescriptionOpenPdf: 'Ouvrir le PDF',
   prescriptionSendMail: 'Envoyer par e-mail',
   prescriptionSendingMail: 'Préparation...',
+  prescriptionSendMessage: 'Envoyer par SMS',
+  prescriptionSendingMessage: 'Préparation...',
   prescriptionNoRecords: 'Aucune ordonnance enregistrée.',
   prescriptionPodGradeRequiredNotice:
     'Renseignez un grade POD (1, 2 ou 3) dans la fiche du patient pour créer une ordonnance de gradation.',
   prescriptionCreatedSuccess: 'L’ordonnance a été créée avec succès.',
   prescriptionDeletedSuccess: 'L’ordonnance a été supprimée avec succès.',
   prescriptionMailPrepared: 'Le brouillon de l’ordonnance a été ouvert dans Apple Mail.',
+  prescriptionMessageSent: 'L’ordonnance a été envoyée via Apple Messages.',
   prescriptionDeleteConfirmTitle: 'Supprimer l’ordonnance ?',
   prescriptionDeleteConfirmBody:
     'Voulez-vous vraiment supprimer cette ordonnance du {date} ? Cette action est irréversible.',
@@ -751,6 +772,19 @@ const fr: Record<TranslationKey, string> = {
   treatmentSendInvoiceMail: 'Envoyer la facture par e-mail',
   treatmentSendingInvoiceMail: 'Préparation de l’e-mail...',
   treatmentInvoiceMailPrepared: 'Le brouillon de la facture a été ouvert dans Apple Mail.',
+  treatmentSendInvoiceMessage: 'Envoyer la facture par SMS',
+  treatmentSendingInvoiceMessage: 'Préparation du SMS...',
+  treatmentInvoiceMessageSent: 'La facture a été envoyée via Apple Messages.',
+
+  // Apple Messages Confirmation
+  messageConfirmTitle: 'Envoyer via Apple Messages',
+  messageConfirmNotice:
+    'Vérifiez ou modifiez le message ci-dessous. Apple Messages l’enverra immédiatement avec la pièce jointe PDF à ce numéro portable.',
+  messageConfirmRecipient: 'Destinataire',
+  messageConfirmMobilePhone: 'Téléphone portable',
+  messageConfirmAttachment: 'Pièce jointe PDF',
+  messageConfirmBody: 'Message',
+  messageConfirmSendBtn: 'Envoyer maintenant',
 
   // Payments
   paymentsTitle: 'Paiements',
@@ -863,6 +897,8 @@ const fr: Record<TranslationKey, string> = {
   err_invalid_bank_check: 'Un ou plusieurs chèques sélectionnés sont invalides ou déjà encaissés.',
   err_patient_email_required:
     'Impossible d’envoyer le document par e-mail car ce patient ne possède pas d’adresse e-mail valide.',
+  err_patient_mobile_phone_required:
+    'Impossible d’envoyer le document via Apple Messages car ce patient ne possède pas de numéro de téléphone portable valide.',
   err_invalid_adeli_number: 'Le numéro ADELI doit contenir exactement 11 chiffres.',
   err_invalid_rpps_number: 'Le numéro RPPS doit contenir exactement 11 chiffres.',
   err_invalid_pod_grade: 'Le grade POD doit être 1, 2 ou 3.',

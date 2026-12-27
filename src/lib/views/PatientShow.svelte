@@ -12,6 +12,7 @@
     FileText,
     AlertTriangle,
     Mail,
+    MessageSquare,
   } from '@lucide/svelte';
   import {
     canAddTreatmentPayment,
@@ -27,8 +28,10 @@
     openDocumentScanInViewer,
     parseApiError,
     pickDocumentScanFile,
+    prepareTreatmentInvoiceMessage,
     scanAssetUrl,
     sendTreatmentInvoiceMail,
+    sendTreatmentInvoiceMessage,
     treatmentRemainingAmount,
     type DocumentScanView,
     type MedicalTreatmentDetail,
@@ -36,8 +39,10 @@
     type MedicalTreatmentView,
     type PaginatedResult,
     type PatientView,
+    type PreparedMessagePreview,
     type Prescription,
   } from '../api';
+  import MessageConfirmModal from '../components/MessageConfirmModal.svelte';
   import Modal from '../components/Modal.svelte';
   import Pagination from '../components/Pagination.svelte';
   import PatientPrescriptions from '../components/PatientPrescriptions.svelte';
@@ -96,6 +101,11 @@
   let detailData = $state<MedicalTreatmentDetail | null>(null);
   let paymentModalOpen = $state(false);
   let sendingInvoice = $state(false);
+  let preparingMessage = $state(false);
+  let sendingMessage = $state(false);
+  let messagePreview = $state<PreparedMessagePreview | null>(null);
+  let messageBody = $state('');
+  let messageError = $state<string | null>(null);
   let detailMailFeedback = $state<{ type: 'success' | 'error'; message: string } | null>(null);
   let detailRequestToken = 0;
 
@@ -147,6 +157,11 @@
       paymentModalOpen = false;
       detailRequestToken += 1;
       sendingInvoice = false;
+      preparingMessage = false;
+      sendingMessage = false;
+      messagePreview = null;
+      messageBody = '';
+      messageError = null;
       detailMailFeedback = null;
       scanAddModalOpen = false;
       scanDetailModalOpen = false;
@@ -211,6 +226,11 @@
     detailLoading = true;
     detailData = null;
     sendingInvoice = false;
+    preparingMessage = false;
+    sendingMessage = false;
+    messagePreview = null;
+    messageBody = '';
+    messageError = null;
     detailMailFeedback = null;
     try {
       const detail = await getTreatment(treatmentId);
@@ -231,6 +251,9 @@
     detailRequestToken += 1;
     detailModalOpen = false;
     paymentModalOpen = false;
+    messagePreview = null;
+    messageBody = '';
+    messageError = null;
   }
 
   function openAddPaymentModal() {
@@ -275,6 +298,59 @@
       };
     } finally {
       sendingInvoice = false;
+    }
+  }
+
+  async function handlePrepareInvoiceMessage() {
+    if (!detailData) return;
+    const token = detailRequestToken;
+    preparingMessage = true;
+    messageError = null;
+    detailMailFeedback = null;
+    try {
+      const preview = await prepareTreatmentInvoiceMessage(
+        detailData.treatment.id,
+        appState.locale,
+      );
+      if (token === detailRequestToken) {
+        messagePreview = preview;
+        messageBody = preview.message_body;
+      }
+    } catch (err) {
+      if (token === detailRequestToken) {
+        detailMailFeedback = {
+          type: 'error',
+          message: parseApiError(err, appState.locale).message,
+        };
+      }
+    } finally {
+      if (token === detailRequestToken) {
+        preparingMessage = false;
+      }
+    }
+  }
+
+  async function handleConfirmInvoiceMessage() {
+    if (!detailData || !messagePreview) return;
+    const token = detailRequestToken;
+    sendingMessage = true;
+    messageError = null;
+    try {
+      await sendTreatmentInvoiceMessage(detailData.treatment.id, appState.locale, messageBody);
+      if (token === detailRequestToken) {
+        messagePreview = null;
+        messageBody = '';
+        detailMailFeedback = {
+          type: 'success',
+          message: appState.tr('treatmentInvoiceMessageSent'),
+        };
+      }
+    } catch (err) {
+      if (token === detailRequestToken) {
+        messageError = parseApiError(err, appState.locale).message;
+      }
+    } finally {
+      sendingMessage = false;
     }
   }
 
@@ -820,7 +896,7 @@
 
 <!-- Treatment Detail Modal -->
 <Modal
-  open={detailModalOpen && !paymentModalOpen}
+  open={detailModalOpen && !paymentModalOpen && messagePreview === null}
   title={appState.tr('treatmentDetailTitle')}
   boxClass="max-w-3xl"
   hideActions={!detailData}
@@ -933,6 +1009,21 @@
         {sendingInvoice
           ? appState.tr('treatmentSendingInvoiceMail')
           : appState.tr('treatmentSendInvoiceMail')}
+      </button>
+      <button
+        type="button"
+        class="btn btn-outline btn-sm"
+        disabled={preparingMessage || sendingMessage}
+        onclick={handlePrepareInvoiceMessage}
+      >
+        {#if preparingMessage}
+          <span class="loading loading-spinner loading-xs"></span>
+        {:else}
+          <MessageSquare class="h-3.5 w-3.5" />
+        {/if}
+        {preparingMessage
+          ? appState.tr('treatmentSendingInvoiceMessage')
+          : appState.tr('treatmentSendInvoiceMessage')}
       </button>
       <button
         type="button"
@@ -1110,3 +1201,18 @@
     </button>
   {/snippet}
 </Modal>
+
+<MessageConfirmModal
+  preview={messagePreview}
+  bind:messageBody
+  sending={sendingMessage}
+  error={messageError}
+  onConfirm={handleConfirmInvoiceMessage}
+  onCancel={() => {
+    if (!sendingMessage) {
+      messagePreview = null;
+      messageBody = '';
+      messageError = null;
+    }
+  }}
+/>

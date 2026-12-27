@@ -487,6 +487,13 @@ export interface CreatePrescriptionInput {
   note: string | null;
 }
 
+export interface PreparedMessagePreview {
+  recipient_phone: string;
+  patient_name: string;
+  message_body: string;
+  attachment_name: string;
+}
+
 export interface PaginatedResult<T> {
   items: T[];
   page: number;
@@ -671,6 +678,10 @@ export const listTreatmentTypeOptions = () =>
   invoke<MedicalTreatmentType[]>('list_treatment_type_options');
 export const sendTreatmentInvoiceMail = (id: number, locale: Locale) =>
   invoke<void>('send_treatment_invoice_mail', { id, locale });
+export const prepareTreatmentInvoiceMessage = (id: number, locale: Locale) =>
+  invoke<PreparedMessagePreview>('prepare_treatment_invoice_message', { id, locale });
+export const sendTreatmentInvoiceMessage = (id: number, locale: Locale, messageBody: string) =>
+  invoke<void>('send_treatment_invoice_message', { id, locale, messageBody });
 
 // Payments
 export const listPayments = (filter: PaymentFilter) =>
@@ -721,6 +732,10 @@ export const openPrescriptionPdf = (id: number, locale: Locale) =>
   invoke<void>('open_prescription_pdf', { id, locale });
 export const sendPrescriptionMail = (id: number, locale: Locale) =>
   invoke<void>('send_prescription_mail', { id, locale });
+export const preparePrescriptionMessage = (id: number, locale: Locale) =>
+  invoke<PreparedMessagePreview>('prepare_prescription_message', { id, locale });
+export const sendPrescriptionMessage = (id: number, locale: Locale, messageBody: string) =>
+  invoke<void>('send_prescription_message', { id, locale, messageBody });
 
 // Auto-Updater & Process
 export type UpdateDownloadEvent = DownloadEvent;

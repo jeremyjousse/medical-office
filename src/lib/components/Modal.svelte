@@ -8,6 +8,7 @@
     confirmLabel?: string;
     cancelLabel?: string;
     confirmVariant?: 'primary' | 'error';
+    confirmDisabled?: boolean;
     loading?: boolean;
     boxClass?: string;
     hideActions?: boolean;
@@ -23,6 +24,7 @@
     confirmLabel,
     cancelLabel,
     confirmVariant = 'primary',
+    confirmDisabled = false,
     loading = false,
     boxClass = '',
     hideActions = false,
@@ -71,7 +73,7 @@
           <button
             type="button"
             class={confirmVariant === 'error' ? 'btn btn-error' : 'btn btn-primary'}
-            disabled={loading}
+            disabled={loading || confirmDisabled}
             onclick={() => onConfirm?.()}
           >
             {#if loading}

@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
   <key>NSAppleEventsUsageDescription</key>
-  <string>Medical Office needs permission to control Apple Mail to prepare treatment invoice email drafts with PDF attachments.</string>
+  <string>Medical Office needs permission to control Apple Mail and Apple Messages to prepare or send treatment invoice and prescription PDFs.</string>
 </dict>
 </plist>
