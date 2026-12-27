@@ -81,6 +81,8 @@ pub fn run() {
             commands::treatments::price_finder,
             commands::treatments::list_treatment_type_options,
             commands::treatments::send_treatment_invoice_mail,
+            commands::treatments::prepare_treatment_invoice_message,
+            commands::treatments::send_treatment_invoice_message,
             commands::payments::list_payments,
             commands::payments::list_payment_listing,
             commands::payments::open_payment_listing_pdf,
@@ -105,6 +107,8 @@ pub fn run() {
             commands::prescriptions::delete_prescription,
             commands::prescriptions::open_prescription_pdf,
             commands::prescriptions::send_prescription_mail,
+            commands::prescriptions::prepare_prescription_message,
+            commands::prescriptions::send_prescription_message,
         ]);
 
     if let Err(err) = builder.run(tauri::generate_context!()) {

@@ -1,16 +1,20 @@
 <script lang="ts">
-  import { ExternalLink, Mail, Plus, Trash2 } from '@lucide/svelte';
+  import { ExternalLink, Mail, MessageSquare, Plus, Trash2 } from '@lucide/svelte';
   import {
     createPrescription,
     deletePrescription,
     openPrescriptionPdf,
     parseApiError,
+    preparePrescriptionMessage,
     sendPrescriptionMail,
+    sendPrescriptionMessage,
     type CareLocation,
     type PatientView,
+    type PreparedMessagePreview,
     type Prescription,
     type PrescriptionType,
   } from '../api';
+  import MessageConfirmModal from './MessageConfirmModal.svelte';
   import Modal from './Modal.svelte';
   import { appState } from '../state.svelte';
 
@@ -33,6 +37,11 @@
 
   let openingPdfId = $state<number | null>(null);
   let sendingMailId = $state<number | null>(null);
+  let preparingMessageId = $state<number | null>(null);
+  let sendingMessage = $state(false);
+  let messageConfirm = $state<{ id: number; preview: PreparedMessagePreview } | null>(null);
+  let messageBody = $state('');
+  let messageError = $state<string | null>(null);
   let deleteTarget = $state<Prescription | null>(null);
   let deleting = $state(false);
 
@@ -144,6 +153,36 @@
     }
   }
 
+  async function handlePrepareMessage(id: number) {
+    preparingMessageId = id;
+    messageError = null;
+    try {
+      const preview = await preparePrescriptionMessage(id, appState.locale);
+      messageConfirm = { id, preview };
+      messageBody = preview.message_body;
+    } catch (err) {
+      appState.addFlash('error', parseApiError(err, appState.locale).message);
+    } finally {
+      preparingMessageId = null;
+    }
+  }
+
+  async function handleConfirmMessage() {
+    if (!messageConfirm) return;
+    sendingMessage = true;
+    messageError = null;
+    try {
+      await sendPrescriptionMessage(messageConfirm.id, appState.locale, messageBody);
+      messageConfirm = null;
+      messageBody = '';
+      appState.addFlash('success', appState.tr('prescriptionMessageSent'));
+    } catch (err) {
+      messageError = parseApiError(err, appState.locale).message;
+    } finally {
+      sendingMessage = false;
+    }
+  }
+
   async function handleConfirmDelete() {
     if (!deleteTarget) return;
     deleting = true;
@@ -219,6 +258,21 @@
                     {sendingMailId === rx.id
                       ? appState.tr('prescriptionSendingMail')
                       : appState.tr('prescriptionSendMail')}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn-xs btn-outline"
+                    disabled={preparingMessageId === rx.id || sendingMessage}
+                    onclick={() => handlePrepareMessage(rx.id)}
+                  >
+                    {#if preparingMessageId === rx.id}
+                      <span class="loading loading-spinner loading-xs"></span>
+                    {:else}
+                      <MessageSquare class="h-3.5 w-3.5" />
+                    {/if}
+                    {preparingMessageId === rx.id
+                      ? appState.tr('prescriptionSendingMessage')
+                      : appState.tr('prescriptionSendMessage')}
                   </button>
                   <button
                     type="button"
@@ -375,3 +429,18 @@
     <p>{appState.tr('prescriptionDeleteConfirmBody', { date: deleteTarget.date })}</p>
   {/if}
 </Modal>
+
+<MessageConfirmModal
+  preview={messageConfirm?.preview ?? null}
+  bind:messageBody
+  sending={sendingMessage}
+  error={messageError}
+  onConfirm={handleConfirmMessage}
+  onCancel={() => {
+    if (!sendingMessage) {
+      messageConfirm = null;
+      messageBody = '';
+      messageError = null;
+    }
+  }}
+/>

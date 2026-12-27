@@ -2,11 +2,15 @@ use crate::commands::office::load_office_signature_async;
 use crate::commands::patients::get_patient_inner;
 use crate::db::AppState;
 use crate::error::{AppError, ValidationBuilder};
-use crate::models::{normalize_rails_date, now_rails_timestamp, Office, Prescription};
+use crate::models::{normalize_rails_date, now_rails_timestamp, Office, PatientView, Prescription};
 use crate::pdf::{
     build_prescription_pdf, format_slip_date, PdfLocale, PdfSignatureImage, PrescriptionPdfData,
 };
-use crate::platform::{build_patient_mail_envelope, open_temp_pdf_in_viewer, send_pdf_mail_draft};
+use crate::platform::{
+    build_patient_mail_envelope, build_patient_message_body, open_temp_pdf_in_viewer,
+    patient_full_name, require_patient_mobile_phone, resolve_message_body, send_pdf_apple_message,
+    send_pdf_mail_draft, PreparedMessagePreview, SanitizedMobilePhone,
+};
 use serde::Deserialize;
 use sqlx::SqlitePool;
 use tauri::State;
@@ -99,6 +103,14 @@ pub struct PreparedPrescriptionMail {
     pub pdf_bytes: Vec<u8>,
 }
 
+#[derive(Debug, Clone)]
+pub struct PreparedPrescriptionMessage {
+    pub recipient_phone: SanitizedMobilePhone,
+    pub attachment_name: String,
+    pub body: String,
+    pub pdf_bytes: Vec<u8>,
+}
+
 #[tauri::command]
 pub async fn list_prescriptions(
     patient_id: i64,
@@ -154,6 +166,49 @@ pub async fn send_prescription_mail(
         format!("prescription-{id}"),
         prepared.recipient_email,
         prepared.subject,
+        prepared.body,
+        prepared.pdf_bytes,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn prepare_prescription_message(
+    id: i64,
+    locale: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<PreparedMessagePreview, AppError> {
+    let (pool, user, office) = state.require_active_context().await?;
+    let pdf_locale = PdfLocale::from_opt(locale.as_deref());
+
+    prepare_prescription_message_preview_inner(&pool, user.id, office, id, pdf_locale).await
+}
+
+#[tauri::command]
+pub async fn send_prescription_message(
+    id: i64,
+    locale: Option<String>,
+    message_body: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), AppError> {
+    let (pool, user, office) = state.require_active_context().await?;
+    let pdf_locale = PdfLocale::from_opt(locale.as_deref());
+    let signature = load_office_signature_async(&state.app_data_dir, &office).await?;
+
+    let prepared = prepare_prescription_message_inner(
+        &pool,
+        user.id,
+        office,
+        id,
+        pdf_locale,
+        signature,
+        message_body.as_deref(),
+    )
+    .await?;
+    send_pdf_apple_message(
+        format!("prescription-{id}"),
+        prepared.attachment_name,
+        prepared.recipient_phone,
         prepared.body,
         prepared.pdf_bytes,
     )
@@ -332,14 +387,23 @@ pub async fn prepare_prescription_pdf_inner(
     Ok(build_prescription_pdf(&data, locale))
 }
 
-pub async fn prepare_prescription_mail_inner(
+struct PrescriptionMessageContext {
+    office: Office,
+    patient: PatientView,
+    prescription: Prescription,
+    rx_label: &'static str,
+    formatted_date: String,
+    subject: String,
+    attachment_name: String,
+}
+
+async fn load_prescription_message_context(
     pool: &SqlitePool,
     user_id: i64,
     office: Office,
     id: i64,
     locale: PdfLocale,
-    signature: Option<PdfSignatureImage>,
-) -> Result<PreparedPrescriptionMail, AppError> {
+) -> Result<PrescriptionMessageContext, AppError> {
     let prescription = get_prescription_inner(pool, user_id, id).await?;
     let patient = get_patient_inner(pool, user_id, prescription.patient_id).await?;
 
@@ -357,29 +421,58 @@ pub async fn prepare_prescription_mail_inner(
         (PdfLocale::En, true) => format!("Prescription #{id} — {rx_label}"),
         (PdfLocale::En, false) => format!("Prescription #{id} — {rx_label} ({formatted_date})"),
     };
+    let attachment_name = match locale {
+        PdfLocale::Fr => format!("ordonnance-{id}.pdf"),
+        PdfLocale::En => format!("prescription-{id}.pdf"),
+    };
+
+    Ok(PrescriptionMessageContext {
+        office,
+        patient,
+        prescription,
+        rx_label,
+        formatted_date,
+        subject,
+        attachment_name,
+    })
+}
+
+fn build_prescription_intro(locale: PdfLocale, rx_label: &str, formatted_date: &str) -> String {
+    match (locale, formatted_date.is_empty()) {
+        (PdfLocale::Fr, true) => format!("Veuillez trouver ci-joint votre {rx_label}."),
+        (PdfLocale::Fr, false) => {
+            format!("Veuillez trouver ci-joint votre {rx_label} du {formatted_date}.")
+        }
+        (PdfLocale::En, true) => format!("Please find attached your {rx_label}."),
+        (PdfLocale::En, false) => {
+            format!("Please find attached your {rx_label} dated {formatted_date}.")
+        }
+    }
+}
+
+pub async fn prepare_prescription_mail_inner(
+    pool: &SqlitePool,
+    user_id: i64,
+    office: Office,
+    id: i64,
+    locale: PdfLocale,
+    signature: Option<PdfSignatureImage>,
+) -> Result<PreparedPrescriptionMail, AppError> {
+    let ctx = load_prescription_message_context(pool, user_id, office, id, locale).await?;
 
     let (recipient_email, body) = build_patient_mail_envelope(
-        &patient,
-        &office,
+        &ctx.patient,
+        &ctx.office,
         locale,
         "Cannot send prescription because the patient does not have a valid email address.",
-        |_| match (locale, formatted_date.is_empty()) {
-            (PdfLocale::Fr, true) => format!("Veuillez trouver ci-joint votre {rx_label}."),
-            (PdfLocale::Fr, false) => {
-                format!("Veuillez trouver ci-joint votre {rx_label} du {formatted_date}.")
-            }
-            (PdfLocale::En, true) => format!("Please find attached your {rx_label}."),
-            (PdfLocale::En, false) => {
-                format!("Please find attached your {rx_label} dated {formatted_date}.")
-            }
-        },
+        |_| build_prescription_intro(locale, ctx.rx_label, &ctx.formatted_date),
     )?;
 
     let pdf_bytes = build_prescription_pdf(
         &PrescriptionPdfData {
-            office,
-            patient,
-            prescription,
+            office: ctx.office,
+            patient: ctx.patient,
+            prescription: ctx.prescription,
             signature,
         },
         locale,
@@ -387,7 +480,67 @@ pub async fn prepare_prescription_mail_inner(
 
     Ok(PreparedPrescriptionMail {
         recipient_email,
-        subject,
+        subject: ctx.subject,
+        body,
+        pdf_bytes,
+    })
+}
+
+pub async fn prepare_prescription_message_preview_inner(
+    pool: &SqlitePool,
+    user_id: i64,
+    office: Office,
+    id: i64,
+    locale: PdfLocale,
+) -> Result<PreparedMessagePreview, AppError> {
+    let ctx = load_prescription_message_context(pool, user_id, office, id, locale).await?;
+    let recipient_phone = require_patient_mobile_phone(
+        &ctx.patient,
+        "Cannot send prescription via Apple Messages because the patient does not have a valid mobile phone number.",
+    )?;
+    let message_body = build_patient_message_body(&ctx.patient, &ctx.office, locale, |_| {
+        build_prescription_intro(locale, ctx.rx_label, &ctx.formatted_date)
+    });
+
+    Ok(PreparedMessagePreview {
+        recipient_phone: recipient_phone.into_string(),
+        patient_name: patient_full_name(&ctx.patient),
+        message_body,
+        attachment_name: ctx.attachment_name,
+    })
+}
+
+pub async fn prepare_prescription_message_inner(
+    pool: &SqlitePool,
+    user_id: i64,
+    office: Office,
+    id: i64,
+    locale: PdfLocale,
+    signature: Option<PdfSignatureImage>,
+    custom_body: Option<&str>,
+) -> Result<PreparedPrescriptionMessage, AppError> {
+    let ctx = load_prescription_message_context(pool, user_id, office, id, locale).await?;
+    let recipient_phone = require_patient_mobile_phone(
+        &ctx.patient,
+        "Cannot send prescription via Apple Messages because the patient does not have a valid mobile phone number.",
+    )?;
+    let body = resolve_message_body(custom_body, &ctx.patient, &ctx.office, locale, |_| {
+        build_prescription_intro(locale, ctx.rx_label, &ctx.formatted_date)
+    })?;
+
+    let pdf_bytes = build_prescription_pdf(
+        &PrescriptionPdfData {
+            office: ctx.office,
+            patient: ctx.patient,
+            prescription: ctx.prescription,
+            signature,
+        },
+        locale,
+    );
+
+    Ok(PreparedPrescriptionMessage {
+        recipient_phone,
+        attachment_name: ctx.attachment_name,
         body,
         pdf_bytes,
     })
@@ -576,5 +729,147 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "End-to-end test covering mobile phone guard, preview, custom body, and validation"
+    )]
+    async fn prescription_message_requires_sanitized_mobile_phone_and_allows_missing_email() {
+        let (pool, user, mut office) = setup_test_db().await;
+        office.name = Some("Cabinet Podologie".to_string());
+
+        let mut landline_only = sample_rx_patient(None, Some(1));
+        landline_only.phone = Some("04 72 00 11 22".to_string());
+        landline_only.mobile_phone = None;
+        let pat_landline = create_patient_inner(&pool, user.id, landline_only)
+            .await
+            .unwrap();
+        let rx_landline = create_prescription_inner(
+            &pool,
+            user.id,
+            CreatePrescriptionInput {
+                patient_id: pat_landline.id,
+                prescription_type: PRESCRIPTION_TYPE_INSOLES.to_string(),
+                date: "2026-04-15".to_string(),
+                care_location: None,
+                annual_sessions: None,
+                note: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let err = prepare_prescription_message_preview_inner(
+            &pool,
+            user.id,
+            office.clone(),
+            rx_landline.id,
+            PdfLocale::Fr,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            AppError::Blocked { ref code, .. } if code == "patient_mobile_phone_required"
+        ));
+
+        let mut mobile_only = sample_rx_patient(None, None);
+        mobile_only.mobile_phone = Some("06 12 34 56 78".to_string());
+        let pat_mobile = create_patient_inner(&pool, user.id, mobile_only)
+            .await
+            .unwrap();
+        let rx_mobile = create_prescription_inner(
+            &pool,
+            user.id,
+            CreatePrescriptionInput {
+                patient_id: pat_mobile.id,
+                prescription_type: PRESCRIPTION_TYPE_INSOLES.to_string(),
+                date: "2026-04-16".to_string(),
+                care_location: None,
+                annual_sessions: None,
+                note: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let preview = prepare_prescription_message_preview_inner(
+            &pool,
+            user.id,
+            office.clone(),
+            rx_mobile.id,
+            PdfLocale::Fr,
+        )
+        .await
+        .unwrap();
+        assert_eq!(preview.recipient_phone, "+33612345678");
+        assert_eq!(preview.patient_name, "Alice Martin");
+        assert_eq!(
+            preview.attachment_name,
+            format!("ordonnance-{}.pdf", rx_mobile.id)
+        );
+        assert!(preview.message_body.contains("Bonjour Alice Martin,"));
+
+        let prepared = prepare_prescription_message_inner(
+            &pool,
+            user.id,
+            office.clone(),
+            rx_mobile.id,
+            PdfLocale::En,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(prepared.recipient_phone.as_str(), "+33612345678");
+        assert_eq!(
+            prepared.attachment_name,
+            format!("prescription-{}.pdf", rx_mobile.id)
+        );
+        assert!(prepared.body.contains("Hello Alice Martin,"));
+        assert!(prepared.pdf_bytes.starts_with(b"%PDF-1.4\n"));
+
+        let customized = prepare_prescription_message_inner(
+            &pool,
+            user.id,
+            office.clone(),
+            rx_mobile.id,
+            PdfLocale::Fr,
+            None,
+            Some("  Texte personnalisé  "),
+        )
+        .await
+        .unwrap();
+        assert_eq!(customized.body, "Texte personnalisé");
+
+        let empty_err = prepare_prescription_message_inner(
+            &pool,
+            user.id,
+            office.clone(),
+            rx_mobile.id,
+            PdfLocale::Fr,
+            None,
+            Some("   "),
+        )
+        .await
+        .unwrap_err();
+        assert!(empty_err
+            .validation_errors()
+            .unwrap()
+            .iter()
+            .any(|f| f.field == "message_body" && f.code == "required"));
+
+        let other_err = prepare_prescription_message_preview_inner(
+            &pool,
+            user.id + 42,
+            office,
+            rx_mobile.id,
+            PdfLocale::Fr,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(other_err, AppError::NotFound { .. }));
     }
 }

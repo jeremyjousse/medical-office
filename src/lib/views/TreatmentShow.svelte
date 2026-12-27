@@ -1,16 +1,20 @@
 <script lang="ts">
-  import { ArrowLeft, Eye, Mail, Pencil, Plus, Trash2 } from '@lucide/svelte';
+  import { ArrowLeft, Eye, Mail, MessageSquare, Pencil, Plus, Trash2 } from '@lucide/svelte';
   import {
     canAddTreatmentPayment,
     deletePayment,
     formatTreatmentSummary,
     getTreatment,
     parseApiError,
+    prepareTreatmentInvoiceMessage,
     sendTreatmentInvoiceMail,
+    sendTreatmentInvoiceMessage,
     treatmentRemainingAmount,
     type MedicalTreatmentDetail,
     type Payment,
+    type PreparedMessagePreview,
   } from '../api';
+  import MessageConfirmModal from '../components/MessageConfirmModal.svelte';
   import Modal from '../components/Modal.svelte';
   import PaymentForm from '../components/PaymentForm.svelte';
   import { formatEur, locationLabel, paymentTypeLabel, treatmentStatusLabel } from '../i18n';
@@ -29,6 +33,11 @@
   let deleteTarget = $state<Payment | null>(null);
   let deleting = $state(false);
   let sendingInvoice = $state(false);
+  let preparingMessage = $state(false);
+  let sendingMessage = $state(false);
+  let messagePreview = $state<PreparedMessagePreview | null>(null);
+  let messageBody = $state('');
+  let messageError = $state<string | null>(null);
 
   async function refreshDetail(targetId: number) {
     try {
@@ -49,6 +58,11 @@
     editingPaymentId = undefined;
     deleteTarget = null;
     sendingInvoice = false;
+    preparingMessage = false;
+    sendingMessage = false;
+    messagePreview = null;
+    messageBody = '';
+    messageError = null;
 
     getTreatment(currentId)
       .then((res) => {
@@ -123,6 +137,45 @@
       sendingInvoice = false;
     }
   }
+
+  async function handlePrepareInvoiceMessage() {
+    if (!detail) return;
+    const targetId = detail.treatment.id;
+    preparingMessage = true;
+    messageError = null;
+    try {
+      const preview = await prepareTreatmentInvoiceMessage(targetId, appState.locale);
+      if (detail?.treatment.id !== targetId) return;
+      messagePreview = preview;
+      messageBody = preview.message_body;
+    } catch (err) {
+      if (detail?.treatment.id === targetId) {
+        appState.addFlash('error', parseApiError(err, appState.locale).message);
+      }
+    } finally {
+      preparingMessage = false;
+    }
+  }
+
+  async function handleConfirmInvoiceMessage() {
+    if (!detail || !messagePreview) return;
+    const targetId = detail.treatment.id;
+    sendingMessage = true;
+    messageError = null;
+    try {
+      await sendTreatmentInvoiceMessage(targetId, appState.locale, messageBody);
+      if (detail?.treatment.id !== targetId) return;
+      messagePreview = null;
+      messageBody = '';
+      appState.addFlash('success', appState.tr('treatmentInvoiceMessageSent'));
+    } catch (err) {
+      if (detail?.treatment.id === targetId) {
+        messageError = parseApiError(err, appState.locale).message;
+      }
+    } finally {
+      sendingMessage = false;
+    }
+  }
 </script>
 
 <div class="mx-auto max-w-3xl px-4 py-6">
@@ -154,6 +207,21 @@
               {sendingInvoice
                 ? appState.tr('treatmentSendingInvoiceMail')
                 : appState.tr('treatmentSendInvoiceMail')}
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm btn-outline"
+              disabled={preparingMessage || sendingMessage}
+              onclick={handlePrepareInvoiceMessage}
+            >
+              {#if preparingMessage}
+                <span class="loading loading-spinner loading-xs"></span>
+              {:else}
+                <MessageSquare class="h-4 w-4" />
+              {/if}
+              {preparingMessage
+                ? appState.tr('treatmentSendingInvoiceMessage')
+                : appState.tr('treatmentSendInvoiceMessage')}
             </button>
             <button
               type="button"
@@ -339,3 +407,18 @@
 >
   <p>{appState.tr('paymentDeleteConfirmBody')}</p>
 </Modal>
+
+<MessageConfirmModal
+  preview={messagePreview}
+  bind:messageBody
+  sending={sendingMessage}
+  error={messageError}
+  onConfirm={handleConfirmInvoiceMessage}
+  onCancel={() => {
+    if (!sendingMessage) {
+      messagePreview = null;
+      messageBody = '';
+      messageError = null;
+    }
+  }}
+/>
